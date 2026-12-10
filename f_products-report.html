@@ -261,6 +261,9 @@
                     name: r.name, confidence: r.confidence, primarySignal: r.primarySignal,
                     indicators: (r.indicators || []).map((i) => i.name),
                 }));
+                // ChatGPT agent readings on every run, detected or not, so the footprint can be baselined.
+                const gpt = results.find((r) => r.name === 'ChatGPTAgent');
+                out.gpt = gpt ? (gpt.raw || { error: gpt.error || null }) : null;
             } catch (e) {
                 out.agents = { error: String(e && e.message || e) };
             }

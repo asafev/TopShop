@@ -204,6 +204,118 @@ const VENDOR_AGENT_SIGNATURES = {
 };
 
 // ============================================================
+// CHATGPT AGENT (OpenAI cloud computer) DETECTION CONSTANTS
+//
+// Measured 2026-12-10 from one agent run (beacon mxhez8ti-yp2km3yx) plus the
+// agent browser's own chrome://policy and the extension manifest.
+//
+// The agent drives a Linux Chromium 156 through a force-installed extension
+// "ChatGPT - Control your browser with ChatGPT" (id fixed by the manifest key,
+// so it is the same on every install). Its only web-accessible resource is the
+// cursor image it draws over the page while it acts - the "GPT dot". A WAR is
+// only needed when the page document itself loads the file, so while the agent
+// is acting the cursor exists as page-loaded content.
+//
+// Silence: no console call. The WAR fetch is gated (see below), because in a
+// browser without the extension it prints a browser-generated
+// net::ERR_ error that page JS cannot suppress.
+// ============================================================
+const CHATGPT_AGENT_SIGNATURES = {
+    EXTENSION_ID: 'cmfadpgapjlcfhamamleomddbhnehbfd',
+    // The second force-installed extension ("Codex Agent" 1.6). Its id ends in a
+    // run of 'a' - a key-derived dev id. No WAR known yet, so it is only named here.
+    CODEX_EXTENSION_ID: 'kcdongibgcplmaagnmgpjhpjgmmaaaaa',
+    CURSOR_WAR_PATH: 'images/cursor-chat.png',
+
+    // The cloud computer's machine policy, read back through page APIs:
+    //   DefaultNotificationsSetting=2, DefaultGeolocationSetting=2,
+    //   DefaultClipboardSetting=2 -> permissions.query answers 'denied'
+    //   AudioCaptureAllowed=false, VideoCaptureAllowed=false -> mic/camera 'denied'
+    // A fresh real Chrome answers 'prompt' to all of these.
+    POLICY_DENIED_PERMISSIONS: ['notifications', 'geolocation', 'camera', 'microphone', 'clipboard-read'],
+    // FullscreenAllowed=false. Recorded, not yet a rule: not measured in the agent
+    // whether this policy turns document.fullscreenEnabled false.
+    // --disable-gpu: no WebGL context at all (the run had webglSupported:false).
+};
+
+/** Every place a page-visible reference to the cursor image can sit, read passively. */
+function chatgptCursorReferences() {
+    const needle = 'chrome-extension://' + CHATGPT_AGENT_SIGNATURES.EXTENSION_ID + '/';
+    const found = [];
+    // 1. Resource timing: catches the image even if its element sits in a closed shadow root.
+    try {
+        for (const e of performance.getEntriesByType('resource')) {
+            if (e.name && e.name.indexOf(needle) === 0) found.push('rt:' + e.name.slice(needle.length));
+        }
+    } catch (e) { /* ignore */ }
+    // 2. Light DOM and open shadow roots: <img src>, inline style, <style> text.
+    try {
+        const visit = (root, depth) => {
+            if (!root || depth > 4) return;
+            for (const el of root.querySelectorAll('*')) {
+                const src = el.getAttribute && (el.getAttribute('src') || '');
+                const sty = el.getAttribute && (el.getAttribute('style') || '');
+                if (src.indexOf(needle) >= 0) found.push('dom:' + el.tagName + '[src]');
+                else if (sty.indexOf(needle) >= 0) found.push('dom:' + el.tagName + '[style]');
+                else if (el.tagName === 'STYLE' && (el.textContent || '').indexOf(needle) >= 0) found.push('dom:STYLE');
+                if (el.shadowRoot) visit(el.shadowRoot, depth + 1);
+            }
+        };
+        visit(document, 0);
+    } catch (e) { /* ignore */ }
+    return Array.from(new Set(found));
+}
+
+/** The cloud computer's footprint. Passive reads only; nothing logs. */
+async function chatgptCloudFootprint() {
+    const nav = navigator;
+    const uad = nav.userAgentData;
+    const brands = (uad && uad.brands || []).map((b) => b.brand);
+    const r = {
+        plat: nav.platform,
+        linux: /Linux/.test(nav.platform || '') && !/Android/.test(nav.userAgent || ''),
+        chromiumOnly: brands.indexOf('Chromium') >= 0 && brands.indexOf('Google Chrome') < 0 && brands.indexOf('Microsoft Edge') < 0,
+        hc: nav.hardwareConcurrency,
+        scr: screen.width + 'x' + screen.height,
+        noTaskbar: screen.width === screen.availWidth && screen.height === screen.availHeight,
+        fullscreenEnabled: document.fullscreenEnabled,
+        webgl: null,
+        perms: {},
+    };
+    try {
+        const c = document.createElement('canvas');
+        r.webgl = !!(c.getContext('webgl2') || c.getContext('webgl'));
+    } catch (e) { r.webgl = false; }
+    if (nav.permissions && nav.permissions.query) {
+        await Promise.all(CHATGPT_AGENT_SIGNATURES.POLICY_DENIED_PERMISSIONS.map(async (name) => {
+            try { r.perms[name] = (await nav.permissions.query({ name })).state; }
+            catch (e) { r.perms[name] = 'x'; }
+        }));
+    }
+    const p = r.perms;
+    // Gate: the machine policy - every policy-set permission reads 'denied'.
+    r.policyDenied = ['notifications', 'geolocation', 'camera', 'microphone'].every((n) => p[n] === 'denied');
+    r.gate = r.linux && r.policyDenied;
+    // Supporting, each its own fact of the container.
+    r.support = [];
+    if (r.chromiumOnly) r.support.push('chromium_brand');
+    if (r.webgl === false) r.support.push('no_webgl');
+    if (typeof r.hc === 'number' && r.hc % 2 === 1) r.support.push('odd_cores');
+    if (r.noTaskbar) r.support.push('no_taskbar');
+    if (p['clipboard-read'] === 'denied') r.support.push('clipboard_denied');
+    return r;
+}
+
+/** Gated: call only when the footprint or the cursor already points at the agent. */
+async function chatgptExtensionResourceServed() {
+    try {
+        const url = 'chrome-extension://' + CHATGPT_AGENT_SIGNATURES.EXTENSION_ID + '/' + CHATGPT_AGENT_SIGNATURES.CURSOR_WAR_PATH;
+        const res = await fetch(url, { cache: 'no-store' });
+        return res && res.status === 200;
+    } catch (e) { return false; }
+}
+
+// ============================================================
 // MUSE (META) AGENT DETECTION CONSTANTS
 //
 // Every other entry in this file keys off something the agent leaves in the
@@ -662,6 +774,7 @@ class AIAgentDetector {
             { name: 'ClaudeAgent', detector: this.detectClaudeAgent },
             // Agent artefacts recovered from DataDome 5.10.8 / PerimeterX 2026
             { name: 'CodexAgent', detector: this.detectCodexAgent },
+            { name: 'ChatGPTAgent', detector: this.detectChatGPTAgent },
             { name: 'SigmaAgent', detector: this.detectSigmaAgent },
             { name: 'CursorAgent', detector: this.detectCursorAgent },
             { name: 'JetskiAgent', detector: this.detectJetskiAgent },
@@ -681,7 +794,7 @@ class AIAgentDetector {
                 const detectionResult = await detector.call(this);
                 
                 // Handle both old format (boolean) and new format (object with indicators)
-                let detected, indicators = [], confidence = 0.0, primarySignal = null, engine = null;
+                let detected, indicators = [], confidence = 0.0, primarySignal = null, engine = null, raw = null;
                 if (typeof detectionResult === 'boolean') {
                     detected = detectionResult;
                 } else if (detectionResult && typeof detectionResult === 'object') {
@@ -691,6 +804,7 @@ class AIAgentDetector {
                     confidence = detectionResult.confidence || 0.0;
                     primarySignal = detectionResult.primarySignal || null;
                     engine = detectionResult.engine || null;
+                    raw = detectionResult.raw || null;
                 } else {
                     detected = false;
                 }
@@ -782,7 +896,8 @@ class AIAgentDetector {
                     primarySignal: primarySignal
                 };
                 if (engine) result.engine = engine;
-                
+                if (raw) result.raw = raw;
+
                 if (detected) {
                     this.detectedAgents.add(name);
                     const indicatorNames = indicators.map(ind => ind.name).join(', ');
@@ -1173,6 +1288,66 @@ class AIAgentDetector {
             return { detected: false, confidence: 0.0, indicators: [], primarySignal: null };
         } catch (error) {
             detectorLog.debug('Error in Codex agent detection:', error);
+            return { detected: false, confidence: 0.0, indicators: [], error: error.message };
+        }
+    }
+
+    /**
+     * Detect the ChatGPT agent (OpenAI cloud computer, "ChatGPT" extension
+     * cmfadpgapjlcfhamamleomddbhnehbfd). See CHATGPT_AGENT_SIGNATURES.
+     *
+     *   cursor image seen (resource timing / DOM)  -> agent is acting now     0.97
+     *   + gated WAR fetch serves cursor-chat.png   -> extension id confirmed  0.99
+     *   policy footprint + >=3 supporting          -> only triggers the WAR fetch; not a detection
+     *
+     * The WAR is fetched only after the cursor or the footprint, so a normal visitor
+     * never issues the chrome-extension:// request (and never sees its error).
+     * `raw` always carries the readings so non-detections can be studied too.
+     */
+    async detectChatGPTAgent() {
+        const indicators = [];
+        try {
+            const cursorRefs = chatgptCursorReferences();
+            const fp = await chatgptCloudFootprint();
+            const raw = { cursor: cursorRefs, fp, war: null };
+            let confidence = 0.0;
+
+            if (cursorRefs.length) {
+                confidence = 0.97;
+                indicators.push({
+                    name: 'ChatGPT_Cursor_Image',
+                    description: 'The ChatGPT extension cursor image is loaded by this page (the agent is acting)',
+                    value: cursorRefs.join(', ')
+                });
+            }
+            // The footprint only decides whether to look for the extension. It never names
+            // ChatGPT by itself: an embedded Chromium (Electron) answers 'denied' to all four
+            // permissions too (measured 2026-12-10), and headless Linux bots share the rest.
+            const footprint = fp.gate && fp.support.length >= 3;
+            if (fp.gate) {
+                indicators.push({
+                    name: 'ChatGPT_Cloud_Policy_Footprint',
+                    description: 'Linux with notifications, geolocation, camera and microphone all policy-denied',
+                    value: JSON.stringify(fp.perms) + ' support=' + fp.support.join('+')
+                });
+            }
+            if (cursorRefs.length || footprint) {
+                raw.war = await chatgptExtensionResourceServed();
+                if (raw.war) {
+                    confidence = 0.99;
+                    indicators.push({
+                        name: 'ChatGPT_Extension_Resource',
+                        description: 'The ChatGPT extension served its web-accessible cursor image (extension id confirmed)',
+                        value: CHATGPT_AGENT_SIGNATURES.EXTENSION_ID + '/' + CHATGPT_AGENT_SIGNATURES.CURSOR_WAR_PATH
+                    });
+                }
+            }
+            const detected = confidence > 0;
+            // Strongest signal first.
+            indicators.sort((a, b) => (b.name === 'ChatGPT_Extension_Resource') - (a.name === 'ChatGPT_Extension_Resource'));
+            return { detected, confidence, indicators: detected ? indicators : [], primarySignal: detected ? indicators[0].name : null, raw };
+        } catch (error) {
+            detectorLog.debug('Error in ChatGPT agent detection:', error);
             return { detected: false, confidence: 0.0, indicators: [], error: error.message };
         }
     }
@@ -2795,6 +2970,7 @@ class AIAgentDetector {
             'Instinct': 'Linux-build gate (line endings, keyboard, fonts, codecs) + its own infrastructure: injected captcha hook, VM shape, GPU slice',
             'ClaudeAgent': 'Build <=1.0.101: DOM element ids via MutationObserver (claude-agent-glow-border, claude-agent-stop-button, claude-agent-animation-styles, claude-agent-stop-container). Build 1.0.102+: those ids moved into a closed shadow root, so detection is the overlay shadow host (bare DIV, 0 attributes, 0 children, display:contents, 0 client rects), plus hit-test retargeting for liveness and a gated web-accessible-resource fetch for extension identity',
             'CodexAgent': 'DOM Element Detection (codex-agent-overlay-root, codex-browser-sidebar-comments-root)',
+            'ChatGPTAgent': 'Cursor image of the ChatGPT extension in resource timing / DOM; cloud-computer policy footprint (Linux, policy-denied permissions); gated fetch of the web-accessible cursor-chat.png',
             'SigmaAgent': 'Window Global + DOM Element Detection (__SIGMA__ AND __gradient_border_wrapper__)',
             'CursorAgent': 'Window Property Detection (__cursorDialogConfig)',
             'JetskiAgent': 'documentElement Attribute Detection (data-jetski-tab-id)',

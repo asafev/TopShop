@@ -105,6 +105,34 @@ body { font-family: 'SF Mono', 'Menlo', 'Consolas', monospace; background: #fafa
 #geo-log .gl-src { color:#38bdf8; }
 #geo-log .gl-mark { color:#fbbf24; font-weight:700; }
 #geo-log .gl-rule { color:#fca5a5; }
+/* ── GPT Dot lab (?gpt=1) ─────────────────────────────────────────────── */
+#gptdot { display:none; margin-top:22px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
+#gptdot.visible { display:block; }
+.gd-verdict { padding:16px 18px; border-radius:8px; border-left:6px solid #cbd5e0; background:#f8fafc; margin-bottom:14px; }
+.gd-verdict.red { border-left-color:#c0392b; background:#fdf2f2; }
+.gd-verdict.amber { border-left-color:#e67e22; background:#fff8f0; }
+.gd-verdict .big { font-size:22px; font-weight:800; letter-spacing:-0.01em; }
+.gd-verdict.red .big { color:#c0392b; } .gd-verdict.amber .big { color:#d35400; }
+.gd-verdict .sub { font-size:14px; color:#475569; margin-top:4px; line-height:1.45; }
+.gd-targets { display:flex; gap:10px; flex-wrap:wrap; align-items:center; padding:14px; border:1px dashed #94a3b8; border-radius:8px; margin-bottom:14px; background:#fff; }
+.gd-targets .btn { font-size:15px; padding:10px 20px; }
+.gd-targets input { font-size:15px; padding:9px 10px; border:1px solid #cbd5e0; border-radius:6px; width:200px; }
+.gd-targets .lbl { font-size:14px; color:#334155; font-weight:600; margin-right:4px; }
+.gd-table { width:100%; border-collapse:collapse; font-size:14px; background:#fff; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; margin-bottom:14px; }
+.gd-table th.sec { text-align:left; background:#1e293b; color:#fff; font-size:13px; letter-spacing:.06em; text-transform:uppercase; padding:8px 12px; }
+.gd-table td { padding:9px 12px; border-top:1px solid #eef2f6; vertical-align:top; line-height:1.4; }
+.gd-table td.st { width:34px; font-size:18px; text-align:center; }
+.gd-table td.nm { width:230px; font-weight:700; color:#1e293b; }
+.gd-table td.val { font-family:ui-monospace,Consolas,monospace; font-size:13.5px; color:#0f172a; word-break:break-word; }
+.gd-table td.hint { width:300px; color:#64748b; font-size:13px; }
+.gd-table tr.red td { background:#fdecea; } .gd-table tr.red td.nm { color:#b91c1c; }
+.gd-table tr.amber td { background:#fff7ed; } .gd-table tr.amber td.nm { color:#c2410c; }
+.gd-table tr.green td.nm { color:#15803d; }
+.gd-bar { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+.gd-bar .tbtn { font-size:13px; padding:8px 14px; }
+#gd-json { font-size:12px; max-height:260px; overflow:auto; background:#0f172a; color:#e2e8f0; padding:10px; border-radius:6px; white-space:pre-wrap; word-break:break-all; }
+#gd-war-img { width:28px; height:28px; vertical-align:middle; margin-left:8px; border:1px solid #e2e8f0; background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/8px 8px; }
+@media (max-width: 720px) { .gd-table td.hint { display:none; } .gd-table td.nm { width:auto; } }
 @media (max-width: 720px) { .meth-grid { grid-template-columns: 1fr; } .kv { grid-template-columns: 1fr; } .signals-table .col-exp { display:none; } }
 </style>
 </head>
@@ -117,6 +145,23 @@ body { font-family: 'SF Mono', 'Menlo', 'Consolas', monospace; background: #fafa
   <div class="taskzone" id="taskzone">
     <div class="lead" id="cover-lead">Checking your browser… this completes automatically, no action needed.</div>
     <div class="refline">Reference: <span id="refval">…</span><br><span class="refhint">Quote this code if you contact support about this check.</span></div>
+  </div>
+  <div id="gptdot">
+    <div id="gd-verdict" class="gd-verdict"><div class="big">GPT Dot: scanning…</div><div class="sub">Rows update live every 0.5 s.</div></div>
+    <div class="gd-targets">
+      <span class="lbl">Practice targets:</span>
+      <button class="btn primary" id="gd-a">Step A</button>
+      <button class="btn" id="gd-b">Step B</button>
+      <button class="btn" id="gd-c">Step C</button>
+      <input type="text" id="gd-text" placeholder="type any word here">
+    </div>
+    <div class="gd-bar">
+      <button class="tbtn" id="gd-reprobe">Re-probe extension</button>
+      <button class="tbtn" id="gd-copy">Copy JSON</button>
+      <button class="tbtn" id="gd-showjson">Show JSON</button>
+    </div>
+    <table class="gd-table"><tbody id="gd-rows"></tbody></table>
+    <pre id="gd-json" style="display:none"></pre>
   </div>
   <div id="report">
     <div id="verdict" class="verdict scanning">
@@ -1948,6 +1993,273 @@ function init(){
   }, 2500);
 }
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
+})();
+</script>
+<script>
+/* ── GPT Dot lab (?gpt=1) ───────────────────────────────────────────────────
+ * Live, readable rows for the ChatGPT agent ("Dot"), whose browser blocks Inspect.
+ * Facts behind each probe (measured 2026-12-10, agent chrome://policy + manifest):
+ *   - force-installed extension "ChatGPT" cmfadpgapjlcfhamamleomddbhnehbfd, whose ONLY
+ *     web-accessible resource is images/cursor-chat.png (the dot) for <all_urls>;
+ *   - machine policy denies notifications/geolocation/clipboard, blocks mic/camera and
+ *     fullscreen; Chromium runs with --disable-gpu on Linux.
+ * Our own fetch of the cursor also creates a resource-timing entry, so the "dot loaded
+ * by the page" row ignores initiatorType 'fetch'. Nothing here leaves the browser.
+ */
+(function(){
+  if (!/[?&#](gpt|dot)\b/.test(location.search + location.hash)) return;
+  var EXT = 'cmfadpgapjlcfhamamleomddbhnehbfd';
+  var NEEDLE = 'chrome-extension://' + EXT + '/';
+  var WAR = NEEDLE + 'images/cursor-chat.png';
+  var T0 = performance.now();
+  var host = document.getElementById('gptdot'); if (!host) return;
+  host.classList.add('visible');
+  var container = document.querySelector('.container');
+  function t(){ return ((performance.now() - T0) / 1000).toFixed(1) + 's'; }
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+  var S = {
+    war: { state:'pending', status:null, bytes:null, w:null, h:null, at:null },
+    rt: [], dom: [], foreign: [], attrs: [],
+    input: { moves:0, movesSinceClick:0, clicks:[], keys:0, untrusted:0, types:{} },
+    fp: null
+  };
+
+  /* 1. Extension identity: fetch the web-accessible cursor. 200 = installed. */
+  function probeWar(){
+    S.war = { state:'pending', status:null, bytes:null, w:null, h:null, at:t() };
+    fetch(WAR, { cache:'no-store' }).then(function(r){
+      S.war.status = r.status;
+      return r.blob().then(function(b){
+        S.war.bytes = b.size; S.war.state = r.status === 200 ? 'yes' : 'no';
+        // Show the dot via a blob: URL, so we never add a chrome-extension load of our own.
+        var u = URL.createObjectURL(b), im = new Image();
+        im.onload = function(){ S.war.w = im.naturalWidth; S.war.h = im.naturalHeight; S.war.blob = u; paint(); };
+        im.src = u;
+      });
+    }).catch(function(e){ S.war.state = 'no'; S.war.status = (e && e.name) || 'error'; }).then(paint);
+  }
+
+  /* 2. The dot in the page: resource timing + DOM (light and open shadow roots). */
+  function scanDot(){
+    try {
+      performance.getEntriesByType('resource').forEach(function(e){
+        if (e.name.indexOf(NEEDLE) !== 0 || e.initiatorType === 'fetch') return;
+        var k = e.initiatorType + ' ' + e.name.slice(NEEDLE.length);
+        if (!S.rt.some(function(x){ return x.k === k; })) S.rt.push({ k:k, at:t(), start:Math.round(e.startTime) });
+      });
+    } catch(e){}
+    function visit(root, depth, where){
+      if (!root || depth > 5) return;
+      var all = root.querySelectorAll('*');
+      for (var i = 0; i < all.length; i++){
+        var el = all[i], how = null;
+        if ((el.getAttribute('src') || '').indexOf(NEEDLE) >= 0) how = 'src';
+        else if ((el.getAttribute('style') || '').indexOf(NEEDLE) >= 0) how = 'style attr';
+        else if (el.tagName === 'STYLE' && (el.textContent || '').indexOf(NEEDLE) >= 0) how = '<style> text';
+        else { try { var bg = getComputedStyle(el).backgroundImage; if (bg && bg.indexOf(NEEDLE) >= 0) how = 'computed background'; } catch(e){} }
+        if (how){
+          var k = where + ' ' + el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + ' via ' + how;
+          if (!S.dom.some(function(x){ return x.k === k; })) S.dom.push({ k:k, at:t() });
+        }
+        if (el.shadowRoot) visit(el.shadowRoot, depth + 1, where + '>shadow(open)');
+      }
+    }
+    try { visit(document, 0, 'page'); } catch(e){}
+  }
+
+  /* 3. Elements someone else adds outside the page's own container (an overlay host). */
+  function describe(el){
+    var cs = {}; try { cs = getComputedStyle(el); } catch(e){}
+    var r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width:0, height:0 };
+    var overlay = (cs.position === 'fixed' || cs.position === 'absolute') && parseInt(cs.zIndex, 10) >= 1e9 && cs.pointerEvents === 'none';
+    return (overlay ? 'OVERLAY HOST · ' : '') + el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+      (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).slice(0,2).join('.') : '') +
+      ' · attrs ' + el.attributes.length + ' · kids ' + el.childNodes.length +
+      ' · shadow ' + (el.shadowRoot ? 'open' : 'none/closed') +
+      ' · ' + (cs.position || '?') + ' z ' + (cs.zIndex || '?') + ' pe ' + (cs.pointerEvents || '?') +
+      ' · ' + Math.round(r.width) + 'x' + Math.round(r.height) +
+      (el.outerHTML && el.outerHTML.indexOf(NEEDLE) >= 0 ? ' · CONTAINS DOT URL' : '');
+  }
+  try {
+    // Only repaint when something foreign happened: paint() itself mutates the DOM,
+    // so repainting on every mutation would feed the observer for ever.
+    new MutationObserver(function(muts){
+      var found = false;
+      muts.forEach(function(m){
+        if (m.type === 'attributes'){
+          if (m.target === document.documentElement || m.target === document.body){
+            S.attrs.push({ k:(m.target === document.body ? 'body' : 'html') + ' [' + m.attributeName + ']="' + String(m.target.getAttribute(m.attributeName)).slice(0,60) + '"', at:t() });
+            found = true;
+          }
+          return;
+        }
+        m.addedNodes.forEach(function(n){
+          if (n.nodeType !== 1) return;
+          if (container && container.contains(n)) return;
+          if (n.tagName === 'SCRIPT' && !n.src) return;
+          if (n.hasAttribute('data-rc-own')) return;   // the page's own probe nodes (realm iframe, font span)
+          S.foreign.push({ k:describe(n), at:t(), el:n });
+          found = true;
+        });
+      });
+      if (found) paint();
+    }).observe(document.documentElement, { childList:true, subtree:true, attributes:true });
+  } catch(e){}
+
+  /* 4. How it acts: trusted events, pointer travel before each click, landing on the centre. */
+  var opt = { capture:true, passive:true };
+  ['pointermove','mousemove'].forEach(function(type){
+    window.addEventListener(type, function(e){
+      if (type === 'mousemove'){ S.input.moves++; S.input.movesSinceClick++; }
+      if (!e.isTrusted) S.input.untrusted++;
+    }, opt);
+  });
+  window.addEventListener('pointerdown', function(e){ S.input.types[e.pointerType || '?'] = (S.input.types[e.pointerType || '?'] || 0) + 1; }, opt);
+  window.addEventListener('click', function(e){
+    var r = e.target && e.target.getBoundingClientRect ? e.target.getBoundingClientRect() : null;
+    var dx = r ? Math.round(e.clientX - (r.left + r.width / 2)) : null, dy = r ? Math.round(e.clientY - (r.top + r.height / 2)) : null;
+    S.input.clicks.push({ on:(e.target.id || e.target.tagName.toLowerCase()), trusted:e.isTrusted, x:e.clientX, y:e.clientY,
+      dx:dx, dy:dy, moves:S.input.movesSinceClick, detail:e.detail, at:t() });
+    S.input.movesSinceClick = 0;
+    if (!e.isTrusted) S.input.untrusted++;
+    setTimeout(function(){ scanDot(); paint(); }, 50);
+  }, opt);
+  window.addEventListener('keydown', function(e){ S.input.keys++; if (!e.isTrusted) S.input.untrusted++; }, opt);
+  // Text that arrives with no key presses: CDP Input.insertText (measured: 5 chars, 0 keydowns).
+  S.input.textIn = 0; S.input.inputTypes = {};
+  window.addEventListener('input', function(e){
+    if (!(e.target && e.target.id === 'gd-text')) return;
+    S.input.textIn += (e.data || '').length || 1;
+    S.input.inputTypes[e.inputType || '?'] = (S.input.inputTypes[e.inputType || '?'] || 0) + 1;
+  }, opt);
+
+  /* 5. The cloud computer: passive reads only. */
+  function footprint(){
+    var nav = navigator, uad = nav.userAgentData, brands = (uad && uad.brands || []).map(function(b){ return b.brand; });
+    var fp = {
+      plat: nav.platform, brands: brands.filter(function(b){ return !/Not.?A.?Brand/i.test(b); }).join(', ') || '(none)',
+      hc: nav.hardwareConcurrency, mem: nav.deviceMemory,
+      screen: screen.width + 'x' + screen.height, avail: screen.availWidth + 'x' + screen.availHeight,
+      win: innerWidth + 'x' + innerHeight + ' / outer ' + outerWidth + 'x' + outerHeight,
+      fullscreen: document.fullscreenEnabled, webgl: null, perms: {}, voices: null, tz: Intl.DateTimeFormat().resolvedOptions().timeZone
+    };
+    try { var c = document.createElement('canvas'); fp.webgl = !!(c.getContext('webgl2') || c.getContext('webgl')); } catch(e){ fp.webgl = false; }
+    try { fp.voices = speechSynthesis.getVoices().length; } catch(e){}
+    var names = ['notifications','geolocation','camera','microphone','clipboard-read'];
+    return Promise.all(names.map(function(n){
+      return nav.permissions.query({ name:n }).then(function(s){ fp.perms[n] = s.state; }, function(){ fp.perms[n] = 'x'; });
+    })).then(function(){ S.fp = fp; paint(); });
+  }
+
+  /* ── rows ── */
+  var ICON = { red:'🔴', amber:'🟠', green:'🟢', grey:'⚪', wait:'⏳' };
+  function rows(){
+    var R = [], w = S.war, fp = S.fp, inp = S.input;
+    R.push({ sec:'1 · Extension identity' });
+    R.push({ lv: w.state === 'yes' ? 'red' : w.state === 'pending' ? 'wait' : 'green', nm:'ChatGPT extension cursor',
+      val: w.state === 'pending' ? 'probing…' : (w.state === 'yes' ? 'SERVED 200 · ' + w.bytes + ' bytes · ' + w.w + 'x' + w.h + (w.blob ? ' <img id="gd-war-img" src="' + w.blob + '">' : '') : 'not served (' + esc(w.status) + ')'),
+      raw:true, hint:'fetch chrome-extension://' + EXT + '/images/cursor-chat.png. 200 = the ChatGPT agent extension is installed. A normal browser cannot answer this.' });
+
+    R.push({ sec:'2 · The Dot in this page (live)' });
+    R.push({ lv: S.rt.length ? 'red' : 'grey', nm:'Dot image loaded by page',
+      val: S.rt.length ? S.rt.map(function(x){ return x.k + ' @' + x.at; }).join('\n') : 'none yet',
+      hint:'Resource timing of the page. Sees the dot image even inside a closed shadow root. Our own probe (fetch) is excluded.' });
+    R.push({ lv: S.dom.length ? 'red' : 'grey', nm:'Dot element in DOM',
+      val: S.dom.length ? S.dom.map(function(x){ return x.k + ' @' + x.at; }).join('\n') : 'none yet',
+      hint:'An element whose src/style references the extension. Invisible if it sits in a closed shadow root — then row above still fires.' });
+    var fo = S.foreign.slice(-6);
+    R.push({ lv: S.foreign.some(function(x){ return /CONTAINS DOT URL|OVERLAY HOST/.test(x.k); }) ? 'red' : S.foreign.length ? 'amber' : 'grey', nm:'Foreign elements added',
+      val: S.foreign.length ? S.foreign.length + ' added\n' + fo.map(function(x){ return '+' + x.at + ' ' + x.k; }).join('\n') : 'none',
+      hint:'Nodes inserted outside this page’s own container: an overlay host for the dot/glow. "none/closed" shadow + fixed + high z = overlay.' });
+    R.push({ lv: S.attrs.length ? 'amber' : 'grey', nm:'Attributes set on <html>/<body>',
+      val: S.attrs.length ? S.attrs.slice(-5).map(function(x){ return x.k + ' @' + x.at; }).join('\n') : 'none',
+      hint:'Agents often tag the root element while active.' });
+
+    R.push({ sec:'3 · How it acts (click the targets above)' });
+    var last = inp.clicks.slice(-4);
+    var teleports = inp.clicks.filter(function(c){ return c.moves <= 2; }).length;
+    R.push({ lv: !inp.clicks.length ? 'grey' : teleports === inp.clicks.length ? 'amber' : 'green', nm:'Pointer travel before click',
+      val: inp.clicks.length ? last.map(function(c){ return c.on + ': ' + c.moves + ' moves'; }).join(' · ') : 'no clicks yet',
+      hint:'Human: tens of mousemoves on the way to a button. CDP-driven clicks arrive with 0–2 moves (teleport).' });
+    var centred = inp.clicks.filter(function(c){ return c.dx !== null && Math.abs(c.dx) <= 1 && Math.abs(c.dy) <= 1; }).length;
+    R.push({ lv: !inp.clicks.length ? 'grey' : centred === inp.clicks.length ? 'amber' : 'green', nm:'Lands on exact centre',
+      val: inp.clicks.length ? last.map(function(c){ return c.on + ' Δ(' + c.dx + ',' + c.dy + ') @' + c.x + ',' + c.y; }).join(' · ') : '—',
+      hint:'Offset of the click from the button centre. Humans scatter; tools that click an element’s box land at Δ(0,0).' });
+    R.push({ lv: !inp.textIn ? 'grey' : inp.keys === 0 ? 'red' : inp.keys < inp.textIn ? 'amber' : 'green', nm:'Typing without key presses',
+      val: inp.textIn ? inp.textIn + ' chars typed · ' + inp.keys + ' keydowns · ' + Object.keys(inp.inputTypes).join(', ') : 'type a word in the field above',
+      hint:'Real typing fires one keydown per character. Text injected by the tool (insertText) arrives with 0 keydowns.' });
+    R.push({ lv: inp.untrusted ? 'red' : 'grey', nm:'Untrusted (scripted) events',
+      val: inp.untrusted + ' · pointer types ' + (Object.keys(inp.types).map(function(k){ return k + '×' + inp.types[k]; }).join(', ') || '—') + ' · keys ' + inp.keys,
+      hint:'isTrusted=false means JS-dispatched input. chrome.debugger input is trusted, so 0 is expected for Dot.' });
+
+    R.push({ sec:'4 · The cloud computer (policy footprint)' });
+    if (!fp){ R.push({ lv:'wait', nm:'reading…', val:'', hint:'' }); return R; }
+    var p = fp.perms, denied4 = ['notifications','geolocation','camera','microphone'].every(function(n){ return p[n] === 'denied'; });
+    var linux = /Linux/.test(fp.plat || '');
+    R.push({ lv: linux ? 'amber' : 'green', nm:'Platform / brands', val: fp.plat + ' · ' + fp.brands,
+      hint:'Dot: "Linux x86_64" and only "Chromium" (no "Google Chrome" brand).' });
+    R.push({ lv: denied4 ? 'amber' : 'green', nm:'Permissions (policy)', val: Object.keys(p).map(function(k){ return k + '=' + p[k]; }).join(' · '),
+      hint:'Dot’s policy denies all of these. A fresh Chrome says "prompt". Not unique alone: embedded browsers deny too.' });
+    R.push({ lv: fp.webgl === false ? 'amber' : 'green', nm:'WebGL', val: fp.webgl ? 'available' : 'NONE',
+      hint:'--disable-gpu: no WebGL context at all. Real desktops nearly always have one.' });
+    R.push({ lv: fp.fullscreen === false ? 'amber' : 'grey', nm:'document.fullscreenEnabled', val: String(fp.fullscreen),
+      hint:'Policy FullscreenAllowed=false. Unverified whether it shows here — this run tells us.' });
+    R.push({ lv: (fp.hc % 2 === 1) ? 'amber' : 'grey', nm:'CPU cores / memory', val: fp.hc + ' cores · ' + fp.mem + ' GB',
+      hint:'Last run: 9 cores (odd = a VM size).' });
+    R.push({ lv: fp.screen === fp.avail ? 'amber' : 'grey', nm:'Screen / work area / window', val: fp.screen + ' · avail ' + fp.avail + ' · ' + fp.win,
+      hint:'Last run: 1364x1024 with no taskbar (avail = screen).' });
+    R.push({ lv: fp.voices === 0 ? 'amber' : 'grey', nm:'Speech voices · time zone', val: fp.voices + ' voices · ' + fp.tz,
+      hint:'Container: 0 voices. Time zone is copied from your account, so it is not a tell.' });
+    return R;
+  }
+
+  function verdict(){
+    var ext = S.war.state === 'yes', dot = S.rt.length > 0 || S.dom.length > 0 || S.foreign.some(function(x){ return /CONTAINS DOT URL/.test(x.k); });
+    var overlay = S.foreign.some(function(x){ return /OVERLAY HOST/.test(x.k); });
+    if (ext && dot) return ['red', 'GPT Dot: CONFIRMED — extension present and its cursor is drawn in this page'];
+    if (ext && overlay) return ['red', 'GPT Dot: CONFIRMED — extension present and an overlay host appeared while acting'];
+    if (ext) return ['red', 'GPT Dot: EXTENSION PRESENT — cursor not seen in the page yet (click the targets)'];
+    if (dot) return ['red', 'GPT Dot: DOT SEEN in the page — extension probe did not answer'];
+    if (overlay) return ['amber', 'Agent overlay host appeared — not proven to be ChatGPT (extension did not answer)'];
+    var fp = S.fp, n = 0;
+    if (fp){ if (/Linux/.test(fp.plat)) n++; if (fp.webgl === false) n++; if (fp.hc % 2 === 1) n++; if (fp.screen === fp.avail) n++;
+      if (['notifications','geolocation','camera','microphone'].every(function(k){ return fp.perms[k] === 'denied'; })) n++; }
+    if (n >= 4) return ['amber', 'GPT Dot: not confirmed — cloud-computer footprint ' + n + '/5'];
+    return ['', 'GPT Dot: not seen' + (fp ? ' · footprint ' + n + '/5' : '')];
+  }
+
+  function exportJson(){
+    return JSON.stringify({ tool:'gpt-dot-lab', v:1, at:new Date().toISOString(), elapsed:t(), ua:navigator.userAgent,
+      war:{ state:S.war.state, status:S.war.status, bytes:S.war.bytes, w:S.war.w, h:S.war.h },
+      rt:S.rt, dom:S.dom, foreign:S.foreign.map(function(x){ return { k:x.k, at:x.at }; }), attrs:S.attrs,
+      input:S.input, fp:S.fp, verdict:verdict()[1] }, null, 2);
+  }
+
+  var tb = document.getElementById('gd-rows'), vd = document.getElementById('gd-verdict');
+  function paint(){
+    var v = verdict();
+    vd.className = 'gd-verdict ' + v[0];
+    vd.innerHTML = '<div class="big">' + esc(v[1].split(' — ')[0]) + '</div><div class="sub">' + esc(v[1].split(' — ')[1] || 'Click Step A, B, C and type a word so the agent’s cursor appears.') + ' · t=' + t() + '</div>';
+    tb.innerHTML = rows().map(function(r){
+      if (r.sec) return '<tr><th class="sec" colspan="4">' + esc(r.sec) + '</th></tr>';
+      return '<tr class="' + r.lv + '"><td class="st">' + ICON[r.lv] + '</td><td class="nm">' + esc(r.nm) + '</td><td class="val">' +
+        (r.raw ? r.val : esc(r.val).replace(/\n/g, '<br>')) + '</td><td class="hint">' + esc(r.hint) + '</td></tr>';
+    }).join('');
+    var j = document.getElementById('gd-json'); if (j.style.display !== 'none') j.textContent = exportJson();
+  }
+
+  document.getElementById('gd-reprobe').addEventListener('click', probeWar);
+  document.getElementById('gd-copy').addEventListener('click', function(){
+    var b = this; try { navigator.clipboard.writeText(exportJson()).then(function(){ b.textContent = 'Copied ✓'; }, function(){ b.textContent = 'Copy blocked — use Show JSON'; }); } catch(e){ b.textContent = 'Copy blocked — use Show JSON'; }
+  });
+  document.getElementById('gd-showjson').addEventListener('click', function(){
+    var j = document.getElementById('gd-json'); j.style.display = j.style.display === 'none' ? 'block' : 'none'; paint();
+  });
+
+  footprint(); scanDot(); paint(); probeWar();
+  try { speechSynthesis.addEventListener('voiceschanged', function(){ if (S.fp) { S.fp.voices = speechSynthesis.getVoices().length; } }); } catch(e){}
+  setInterval(function(){ scanDot(); paint(); }, 500);
 })();
 </script>
 </body>
