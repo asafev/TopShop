@@ -186,10 +186,10 @@ body { font-family: 'SF Mono', 'Menlo', 'Consolas', monospace; background: #fafa
       <button class="tbtn" id="btn-copy">Copy summary</button>
     </div>
     <div id="grokbox">
-      <h2>X · Cloud box browser (Grok Bot)</h2>
-      <div id="gx-verdict" class="gd-verdict"><div class="big">Grok Bot box: reading…</div></div>
+      <h2>X · Cloud box browsers (Grok Bot, Meta cloud)</h2>
+      <div id="gx-verdict" class="gd-verdict"><div class="big">Cloud box: reading…</div></div>
       <div class="gd-bar">
-        <button class="tbtn" id="gx-rerun">Re-run Grok checks</button>
+        <button class="tbtn" id="gx-rerun">Re-run cloud box checks</button>
         <button class="tbtn" id="gx-copy">Copy JSON</button>
         <button class="tbtn" id="gx-showjson">Show JSON</button>
       </div>
@@ -2280,33 +2280,36 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 })();
 </script>
 <script data-rc-own="1">
-// X · Grok Bot box: product-architecture signs only (measured 2026-12-22); passive, nothing leaves the page.
+// X · cloud box browsers: product choices that outlive versions, read in gated order; nothing leaves the page.
 (function(){
   var host = document.getElementById('grokbox'); if (!host) return;
   var T0 = performance.now();
   function t(){ return ((performance.now() - T0) / 1000).toFixed(1) + 's'; }
-  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function esc(s){
+    return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; });
+  }
   function within(p, ms, fallback){
     return Promise.race([p, new Promise(function(r){ setTimeout(function(){ r(fallback); }, ms); })]);
   }
-  var S = { build:null, gpu:null, loc:null, rtc:{ state:'pending' }, wa:{ state:'pending' }, mx:0, at:null };
+  function quiet(f){
+    try { return Promise.resolve(f()).then(function(v){ return v; }, function(e){ return 'error ' + e.name; }); }
+    catch(e){ return Promise.resolve('error ' + e.name); }
+  }
+  var P = 'pending';
+  var S = { build:null, gpu:null, strip:null, frame:null, mx:0, at:null, voices:{ state:P }, nocav:{ state:P },
+    fps:{ state:P }, drm:{ state:P }, ai:{ state:P }, wa:{ state:P } };
 
   function readBuild(){
     var u = navigator.userAgentData, brands = (u && u.brands || []).map(function(b){ return b.brand; });
     var plat = (u && u.platform) || '', np = navigator.platform || '';
-    var linux = /linux/i.test(plat) || (!plat && /linux/i.test(np)) || (/X11; Linux/.test(navigator.userAgent) && !plat);
-    var h264 = false, aac = false;
-    try {
-      h264 = MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"');
-      aac = MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"');
-    } catch(e){}
-    var b = { plat:plat || '(no UA-CH)', navPlat:np, linux:linux,
+    var linux = /linux/i.test(plat) || (!plat && /X11; Linux/.test(navigator.userAgent));
+    var b = { plat:plat || '(no UA-CH)', navPlat:np, linux:linux, hasCH:!!(u && u.brands),
       brands:brands.filter(function(x){ return !/Not.?A.?Brand/i.test(x); }),
-      chrome:brands.indexOf('Google Chrome') >= 0, chromium:brands.indexOf('Chromium') >= 0, h264:h264, aac:aac,
-      platVer:null };
+      chrome:brands.indexOf('Google Chrome') >= 0, chromium:brands.indexOf('Chromium') >= 0, platVer:null };
     b.unbranded = b.chromium && !b.chrome;
     if (u && u.getHighEntropyValues){
-      u.getHighEntropyValues(['platformVersion']).then(function(h){ b.platVer = h.platformVersion; paint(); }, function(){});
+      u.getHighEntropyValues(['platformVersion']).then(function(h){ b.platVer = h.platformVersion; paint(); },
+        function(){});
     }
     return b;
   }
@@ -2317,64 +2320,151 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       if (!g) return { r:'(no WebGL)', soft:false };
       var e = g.getExtension('WEBGL_debug_renderer_info');
       var r = String(e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER));
+      var L = g.getExtension('WEBGL_lose_context'); if (L) L.loseContext();
       return { r:r, soft:/swiftshader|llvmpipe|softpipe/i.test(r) };
     } catch(e){ return { r:'error ' + e.name, soft:false }; }
   }
 
-  function readLoc(){
-    var langs = (navigator.languages || []).slice(), tz = '';
-    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch(e){}
-    var other = langs.filter(function(l){ return !/^en\b/i.test(l); });
-    return { langs:langs, tz:tz, other:other, utc:/^(UTC|GMT|Etc\/)/i.test(tz) || !tz };
+  // Insets of the work area inside the display: top, right, bottom, left. Undefined across several displays.
+  function readStrip(){
+    var s = screen;
+    if (s.isExtended === true || typeof s.availTop !== 'number' || typeof s.availLeft !== 'number') {
+      return { known:false, why:s.isExtended === true ? 'several displays' : 'no availTop/availLeft' };
+    }
+    var T = s.availTop, L = s.availLeft, R = s.width - s.availWidth - L, B = s.height - s.availHeight - T;
+    return { known:true, T:T, R:R, B:B, L:L, top40:T === 40 && R === 0 && B === 0 && L === 0,
+      bottom41:B === 41 && T === 0 && R === 0 && L === 0 };
   }
 
-  // No ICE servers: the browser can only list its own interfaces. A box whose UDP must go through the proxy lists none.
-  function probeRtc(){
-    S.rtc = { state:'pending', at:t() };
-    if (!window.RTCPeerConnection){ S.rtc = { state:'no RTCPeerConnection', n:null }; return Promise.resolve(); }
+  // Browser UI height in screen pixels. outer* is in screen pixels, inner* in CSS pixels, so undo the page zoom.
+  function readFrame(){
+    var ow = window.outerWidth, oh = window.outerHeight, iw = window.innerWidth, ih = window.innerHeight;
+    var zoom = ow && iw ? ow / iw : 1;
+    if (Math.abs(zoom - 1) < 0.02) zoom = 1;
+    var vv = window.visualViewport;
+    return { outer:ow + 'x' + oh, inner:iw + 'x' + ih, dpr:window.devicePixelRatio,
+      zoom:Math.round(zoom * 1000) / 1000, pinch:vv ? vv.scale : null, dw:Math.round(ow - iw * zoom),
+      dh:Math.round(oh - ih * zoom), maximised:typeof screen.availWidth === 'number' && ow === screen.availWidth };
+  }
+
+  // Google Chrome loads Google's network voices a moment after the page; Chromium on a server has none.
+  function readVoices(){
+    S.voices = { state:P, at:t() };
+    var ss = window.speechSynthesis;
+    if (!ss || typeof ss.getVoices !== 'function'){
+      S.voices = { state:'no speechSynthesis', n:null }; return Promise.resolve();
+    }
+    var t1 = performance.now(), first = -1;
+    function count(){ try { return (ss.getVoices() || []).length; } catch(e){ return 0; } }
+    function snap(state){
+      var v = [];
+      try { v = ss.getVoices() || []; } catch(e){}
+      var g = v.filter(function(x){ return /^Google /.test(x.name || ''); });
+      S.voices = { state:state, n:v.length, google:g.length, first:first, ms:Math.round(performance.now() - t1),
+        sample:v.slice(0, 4).map(function(x){ return x.name; }), at:t() };
+    }
+    first = count();
     return new Promise(function(res){
-      var pc, kinds = [], t1 = performance.now(), done = false;
+      var done = false, iv = null;
       function fin(state){
         if (done) return; done = true;
-        try { pc.close(); } catch(e){}
-        S.rtc = { state:state, n:kinds.length, kinds:kinds, ms:Math.round(performance.now() - t1), at:t() };
-        res();
+        if (iv) clearInterval(iv);
+        try { ss.removeEventListener('voiceschanged', onc); } catch(e){}
+        snap(state); res();
       }
-      try {
-        pc = new RTCPeerConnection({ iceServers:[] });
-        pc.createDataChannel('rc');
-        pc.onicecandidate = function(e){
-          if (!e.candidate || !e.candidate.candidate) return fin('complete');
-          var p = e.candidate.candidate.split(' ');
-          kinds.push((p[7] || '?') + '/' + String(p[2] || '?').toLowerCase() + (/\.local$/.test(p[4] || '') ? '/mdns' : ''));
-        };
-        pc.onicegatheringstatechange = function(){ if (pc.iceGatheringState === 'complete') fin('complete'); };
-        pc.createOffer().then(function(o){ return pc.setLocalDescription(o); }).catch(function(e){ fin('error ' + e.name); });
-        setTimeout(function(){ fin('timeout'); }, 4000);
-      } catch(e){ fin('error ' + e.name); }
+      function onc(){ setTimeout(function(){ fin('loaded'); }, 300); }
+      try { ss.addEventListener('voiceschanged', onc); } catch(e){}
+      iv = setInterval(function(){ var n = count(); if (n && n !== first) onc(); }, 250);
+      setTimeout(function(){ fin('settled after 3s'); }, 3000);
     });
   }
 
-  // With Grok's WebAuthn proxy attached, these questions are answered by the owner's computer, not the Linux box.
-  function probeWebAuthn(){
-    S.wa = { state:'pending', at:t() };
-    var P = window.PublicKeyCredential;
-    if (!P){ S.wa = { state:'no PublicKeyCredential' }; return Promise.resolve(); }
-    function timed(f){
-      var t1 = performance.now();
-      var p = Promise.resolve().then(f).then(function(v){ return { v:v }; }, function(e){ return { v:'error ' + e.name }; });
-      return within(p, 5000, { v:'no answer in 5s' }).then(function(r){
-        r.ms = Math.round((performance.now() - t1) * 10) / 10; return r;
-      });
-    }
-    return Promise.all([
-      timed(function(){ return P.isUserVerifyingPlatformAuthenticatorAvailable(); }),
-      timed(function(){ return P.isConditionalMediationAvailable ? P.isConditionalMediationAvailable() : 'n/a'; }),
-      timed(function(){ return P.getClientCapabilities ? P.getClientCapabilities() : 'n/a'; })
-    ]).then(function(r){ S.wa = { state:'done', uvpaa:r[0], cma:r[1], caps:r[2], at:t() }; });
+  // How the box turns software graphics on: a fallback renderer is flagged as a major performance caveat.
+  function readNoCaveat(){
+    try {
+      var c = document.createElement('canvas'), g = c.getContext('webgl', { failIfMajorPerformanceCaveat:true });
+      var ok = !!g;
+      if (g){ var L = g.getExtension('WEBGL_lose_context'); if (L) L.loseContext(); }
+      S.nocav = { state:'done', granted:ok, at:t() };
+    } catch(e){ S.nocav = { state:'error ' + e.name }; }
   }
 
-  function museHost(){
+  // Frame cadence of the virtual display, read only while the tab is visible.
+  function readFps(){
+    S.fps = { state:P, at:t() };
+    if (typeof requestAnimationFrame !== 'function'){ S.fps = { state:'no rAF' }; return Promise.resolve(); }
+    return new Promise(function(res){
+      function go(){
+        var ts = [], stop = performance.now() + 1500;
+        function step(x){
+          ts.push(x);
+          if (x < stop && document.visibilityState === 'visible') return requestAnimationFrame(step);
+          var d = [];
+          for (var i = 1; i < ts.length; i++) d.push(ts[i] - ts[i - 1]);
+          d.sort(function(a, b){ return a - b; });
+          var med = d.length ? d[Math.floor(d.length / 2)] : 0;
+          S.fps = { state:d.length > 10 ? 'done' : 'too few frames', frames:ts.length,
+            medMs:Math.round(med * 100) / 100, hz:med ? Math.round(1000 / med * 10) / 10 : null, at:t() };
+          res();
+        }
+        requestAnimationFrame(step);
+      }
+      if (document.visibilityState === 'visible') return go();
+      S.fps = { state:'waiting for a visible tab' };
+      document.addEventListener('visibilitychange', function h(){
+        if (document.visibilityState !== 'visible') return;
+        document.removeEventListener('visibilitychange', h); go();
+      });
+    });
+  }
+
+  // Widevine ships with Google Chrome; Chromium builds usually have Clear Key only. No prompt, no licence request.
+  function readDrm(){
+    S.drm = { state:P, at:t() };
+    if (!navigator.requestMediaKeySystemAccess){ S.drm = { state:'no EME' }; return Promise.resolve(); }
+    // Widevine is asked with a robustness level, otherwise Chrome logs a recommendation to the console.
+    function ask(ks, rob){
+      var vc = [{ contentType:'video/mp4; codecs="avc1.42E01E"', robustness:rob }];
+      var cfg = [{ initDataTypes:['cenc'], videoCapabilities:vc }];
+      return within(quiet(function(){
+        return navigator.requestMediaKeySystemAccess(ks, cfg).then(function(){ return true; });
+      }), 4000, 'no answer in 4s');
+    }
+    return Promise.all([ask('com.widevine.alpha', 'SW_SECURE_CRYPTO'), ask('org.w3.clearkey', '')]).then(function(r){
+      S.drm = { state:'done', widevine:r[0], clearkey:r[1], at:t() };
+    });
+  }
+
+  // Chrome's built-in AI: present or not, and availability(), which never downloads a model.
+  function readAi(){
+    S.ai = { state:P, at:t() };
+    var names = ['LanguageModel', 'Summarizer', 'Writer', 'Rewriter', 'Proofreader', 'Translator', 'LanguageDetector'];
+    var args = { Translator:{ sourceLanguage:'en', targetLanguage:'fr' } };
+    return Promise.all(names.map(function(n){
+      var api = window[n];
+      if (typeof api !== 'function' && typeof api !== 'object') return Promise.resolve(n + ':absent');
+      if (!api || typeof api.availability !== 'function') return Promise.resolve(n + ':present');
+      var ask = quiet(function(){ return args[n] ? api.availability(args[n]) : api.availability(); });
+      return within(ask, 3000, 'timeout').then(function(v){ return n + ':' + v; });
+    })).then(function(r){ S.ai = { state:'done', list:r, at:t() }; });
+  }
+
+  function readWebAuthn(){
+    S.wa = { state:P, at:t() };
+    var K = window.PublicKeyCredential;
+    if (!K || typeof K.isUserVerifyingPlatformAuthenticatorAvailable !== 'function'){
+      S.wa = { state:'no PublicKeyCredential' }; return Promise.resolve();
+    }
+    var t1 = performance.now(), fn = K.isUserVerifyingPlatformAuthenticatorAvailable;
+    var nat = false;
+    try { nat = /\[native code\]/.test(Function.prototype.toString.call(fn)); } catch(e){}
+    return within(quiet(function(){ return K.isUserVerifyingPlatformAuthenticatorAvailable(); }), 5000,
+      'no answer in 5s').then(function(v){
+        S.wa = { state:'done', uvpaa:v, ms:Math.round((performance.now() - t1) * 10) / 10, native:nat, at:t() };
+      });
+  }
+
+  function overlayHost(){
     var n = 0, kids = document.documentElement ? document.documentElement.children : [];
     for (var i = 0; i < kids.length; i++){
       var el = kids[i];
@@ -2383,96 +2473,117 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     return n;
   }
 
-  function signs(){
-    var b = S.build, w = S.wa, l = S.loc;
-    var rtcNone = S.rtc.n === 0 && /complete|timeout/.test(S.rtc.state);
-    var uvRemote = !!(b && b.linux && w.uvpaa && w.uvpaa.v === true);
-    var owner = !!(l && l.other.length && !l.utc);
-    return { rtcNone:rtcNone, uvRemote:uvRemote, owner:owner, k:(rtcNone ? 1 : 0) + (uvRemote ? 1 : 0) + (owner ? 1 : 0) };
-  }
-
-  function verdict(){
-    var b = S.build, g = S.gpu;
-    if (!b || !g) return ['', 'Grok Bot box: reading…'];
-    var box = b.linux && g.soft, k = signs();
-    if (S.mx) return ['', 'Not Grok — a Muse extension overlay host is in the page'];
-    if (!box) return ['', 'Not a cloud box — ' + (b.linux ? 'hardware graphics' : 'not Linux') +
-      '. This section covers Grok Bot’s cloud browser only'];
-    if (b.unbranded) return ['', 'Not Grok — unbranded Chromium on a cloud box (Muse’s shape)'];
-    if (!b.chrome) return ['amber', 'Cloud box, brand unknown — UA-CH brands missing'];
-    if (!b.h264 && !b.aac) return ['amber', 'Cloud box says Google Chrome but has no H.264/AAC — the brand is not backed'];
-    var pending = S.rtc.state === 'pending' || S.wa.state === 'pending';
-    if (k.k >= 2) return ['red', 'Grok Bot box: LIKELY — branded Chrome on a cloud box + ' + k.k + ' of 3 Grok signs'];
-    if (k.k === 1) return ['amber', 'Cloud box with branded Chrome — 1 of 3 Grok signs' + (pending ? ' (still probing)' : '')];
-    return ['amber', 'Cloud box with branded Chrome — no Grok sign' + (pending ? ' yet (still probing)' : '')];
+  function gates(){
+    var b = S.build, g = S.gpu, s = S.strip, v = S.voices, f = S.frame;
+    if (!b || !g) return { cls:'', big:'Cloud box: reading…' };
+    if (S.mx) return { cls:'', big:'Not a cloud box rule — an extension overlay host is in the page (M-X1)' };
+    if (!b.linux) return { cls:'', big:'Not a cloud box — not Linux (gate 0)' };
+    if (!g.soft) return { cls:'', big:'Not a cloud box — hardware graphics (gate 1)' };
+    if (!b.hasCH) return { cls:'amber', big:'Cloud box, brand unknown — no UA-CH brands (gate 2)' };
+    if (!s.known) return { cls:'amber', big:'Cloud box, work area unknown — ' + s.why + ' (gate 2)' };
+    var meta = b.unbranded && s.top40, grok = b.chrome && s.bottom41;
+    if (!meta && !grok){
+      var brand = b.chrome ? 'Google Chrome' : b.unbranded ? 'Chromium' : 'other brand';
+      return { cls:'amber', big:'Cloud box, no product match — ' + brand + ' with insets T' + s.T + ' R' + s.R +
+        ' B' + s.B + ' L' + s.L + ' (gate 2)' };
+    }
+    var who = grok ? 'Grok Bot' : 'Meta';
+    if (v.state === P) return { cls:'amber', big:who + ' cloud box candidate — reading voices…' };
+    if (grok){
+      if (!v.google) return { cls:'amber', big:'Grok Bot candidate not confirmed — no Google voices (gate 3)' };
+      return { cls:'red', big:'Grok Bot box — Google Chrome + bottom-only 41 px strip + ' + v.google +
+        ' Google voices' + (f.dh === 87 ? ' + 87 px browser frame' : '') };
+    }
+    if (v.google) return { cls:'amber', big:'Meta cloud box candidate not confirmed — Google voices present (gate 3)' };
+    return { cls:'red', big:'Meta cloud box (Muse) — Chromium + top-only 40 px strip + no Google voices' +
+      (f.dh === 81 ? ' + 81 px browser frame' : ' (frame ' + f.dh + ' px: window not maximised?)') };
   }
 
   var ICON = { red:'🔴', amber:'🟠', green:'🟢', grey:'⚪', wait:'⏳' };
   function rows(){
-    var R = [], b = S.build, g = S.gpu, l = S.loc, w = S.wa, k = signs();
+    var R = [], b = S.build, g = S.gpu, s = S.strip, f = S.frame, v = S.voices;
     if (!b){ R.push({ lv:'wait', nm:'reading…', val:'', hint:'' }); return R; }
-    R.push({ sec:'1 · Who built this browser (product choice, not version)' });
+    R.push({ sec:'Gates 0–1 · Is this a cloud box (scope only)' });
     R.push({ lv:b.linux ? 'amber' : 'grey', nm:'Platform', val:b.plat + ' · navigator.platform ' + b.navPlat,
-      hint:'Grok’s box: Linux. Its Windows/macOS users are not covered by this section.' });
-    R.push({ lv:b.chrome ? 'amber' : b.unbranded ? 'green' : 'grey', nm:'Brand (UA-CH)', val:b.brands.join(', ') || '(none)',
-      hint:'Grok: official Google Chrome. Muse’s cloud browser: Chromium only, no "Google Chrome".' });
-    R.push({ lv:b.chrome && !(b.h264 || b.aac) ? 'red' : 'grey', nm:'Proprietary codecs',
-      val:'H.264 ' + b.h264 + ' · AAC ' + b.aac,
-      hint:'A second, independent read of the brand: Google Chrome ships H.264 and AAC.' });
-    R.push({ sec:'2 · Cloud box (context only, never decides)' });
+      hint:'Both cloud browsers run Linux. Their Windows/macOS users are out of scope here.' });
     R.push({ lv:g.soft ? 'amber' : 'grey', nm:'Graphics', val:g.r,
-      hint:'Software rendering on Linux means a server. Grok and Muse both have it, so it only scopes this section.' });
-    R.push({ sec:'3 · Grok product signs (need 2 of 3)' });
-    var rv = S.rtc.state === 'pending' ? 'probing…' : S.rtc.n === null ? S.rtc.state :
-      S.rtc.n + ' candidate(s) ' + (S.rtc.kinds.length ? '[' + S.rtc.kinds.join(', ') + '] ' : '') + '· ' + S.rtc.state +
-      ' in ' + S.rtc.ms + ' ms';
-    R.push({ lv:S.rtc.state === 'pending' ? 'wait' : k.rtcNone ? 'red' : 'green', nm:'Network only through a proxy',
-      val:rv, hint:'WebRTC with no servers lists the machine’s own interfaces. Grok’s policy allows UDP only via its ' +
-        'proxy: 0 candidates. A normal browser lists at least one (often an .local name).' });
-    var wv = w.state !== 'done' ? (w.state === 'pending' ? 'probing…' : w.state) :
-      'platform authenticator ' + w.uvpaa.v + ' (' + w.uvpaa.ms + ' ms) · autofill passkeys ' + w.cma.v +
-      ' (' + w.cma.ms + ' ms) · capabilities ' + (typeof w.caps.v === 'object' ? JSON.stringify(w.caps.v) : w.caps.v) +
-      ' (' + w.caps.ms + ' ms)';
-    R.push({ lv:w.state !== 'done' ? 'wait' : k.uvRemote ? 'red' : 'grey', nm:'Passkeys answered elsewhere', val:wv,
-      hint:'A Linux box has no platform authenticator. Grok’s WebAuthn proxy forwards the question to the owner’s ' +
-        'own PC, so "true" on Linux (and a slow answer) means the proxy is attached.' });
-    R.push({ lv:k.owner ? 'amber' : 'grey', nm:'Owner’s languages and time zone',
-      val:(l.langs.join(', ') || '(none)') + ' · ' + (l.tz || '(no time zone)'),
-      hint:'Grok copies the owner’s languages and exits in the owner’s country. Muse cloud runs seen so far: en-US only.' });
-    R.push({ sec:'4 · Muse guards (any one stops the Grok verdict)' });
-    R.push({ lv:b.unbranded ? 'green' : 'grey', nm:'Unbranded Chromium', val:b.unbranded ? 'yes' : 'no',
-      hint:'Muse’s Linux cloud browser.' });
-    R.push({ lv:S.mx ? 'green' : 'grey', nm:'Muse overlay host (M-X1)', val:S.mx ? S.mx + ' in the page' : 'none',
-      hint:'The random-tag top-layer host Muse’s extension mounts while it works.' });
-    R.push({ sec:'5 · Recorded, never used for the verdict' });
+      hint:'Software rendering on Linux means a server. Both cloud browsers have it, so it only scopes the rules.' });
+    R.push({ sec:'Gate 2 · Product choices (cheap, read at once; both must agree)' });
+    R.push({ lv:b.chrome || b.unbranded ? 'amber' : 'grey', nm:'Brand (UA-CH)', val:b.brands.join(', ') || '(none)',
+      hint:'Grok Bot: official Google Chrome. The Meta cloud browser: Chromium only.' });
+    R.push({ lv:!s.known ? 'grey' : s.top40 || s.bottom41 ? 'amber' : 'grey', nm:'Work-area strip',
+      val:s.known ? 'T ' + s.T + ' · R ' + s.R + ' · B ' + s.B + ' · L ' + s.L + ' px' : s.why,
+      hint:'Meta cloud: one 40 px strip at the top. Grok Bot: one 41 px strip at the bottom. The size alone is ' +
+        'shared with other Linux fleets, so it counts only together with the brand.' });
+    R.push({ sec:'Gate 3 · Confirmers (async, time-limited)' });
+    var vv = v.state === P ? 'reading…' : v.n === null ? v.state : v.n + ' voice(s), ' + v.google + ' Google · first ' +
+      'read ' + v.first + ' · ' + v.state + ' in ' + v.ms + ' ms' + (v.sample && v.sample.length ? '\n' +
+      v.sample.join(', ') : '');
+    R.push({ lv:v.state === P ? 'wait' : v.google ? 'amber' : 'grey', nm:'Speech voices', val:vv,
+      hint:'Google voices ship with Google Chrome (Grok Bot: 19). The Meta cloud browser has none.' });
+    R.push({ lv:'grey', nm:'Browser frame', val:'height ' + f.dh + ' px · width ' + f.dw + ' px · outer ' + f.outer +
+      ' · inner ' + f.inner + (f.zoom !== 1 ? ' · page zoom ' + f.zoom : ''),
+      hint:'Toolbar height in screen pixels with the window maximised: Meta cloud 81, Grok Bot 87. Changes with ' +
+        'window state, so it confirms and never decides.' });
+    R.push({ sec:'Research reads (recorded, never decide)' });
+    var n = S.nocav;
+    R.push({ lv:'grey', nm:'WebGL without a performance caveat',
+      val:n.state === 'done' ? (n.granted ? 'granted' : 'refused') : n.state,
+      hint:'Seen once each: Grok Bot refuses (software fallback), the Meta cloud browser grants.' });
+    var p = S.fps;
+    R.push({ lv:p.state === P ? 'wait' : 'grey', nm:'Display frame rate',
+      val:p.state === 'done' ? p.hz + ' Hz (median ' + p.medMs + ' ms over ' + p.frames + ' frames)' : p.state,
+      hint:'Seen once each: Grok Bot 60 Hz, the Meta cloud browser 141 Hz. Needs a visible tab.' });
+    var d = S.drm;
+    R.push({ lv:d.state === P ? 'wait' : 'grey', nm:'DRM key systems',
+      val:d.state === 'done' ? 'Widevine ' + d.widevine + ' · Clear Key ' + d.clearkey : d.state,
+      hint:'Widevine ships with Google Chrome; most Chromium builds lack it.' });
+    var a = S.ai;
+    R.push({ lv:a.state === P ? 'wait' : 'grey', nm:'Built-in AI APIs',
+      val:a.state === 'done' ? a.list.join(' · ') : a.state,
+      hint:'Google Chrome features; availability() never downloads a model. Grok Bot’s policy blocks the download.' });
+    R.push({ lv:'grey', nm:'Page zoom',
+      val:'zoom ' + f.zoom + ' · devicePixelRatio ' + f.dpr + ' · pinch ' + f.pinch + ' · maximised ' + f.maximised,
+      hint:'A product default only if the agent set it itself, not the person watching.' });
+    var w = S.wa;
+    R.push({ lv:w.state === P ? 'wait' : 'grey', nm:'Platform authenticator (isUVPAA)',
+      val:w.state === 'done' ? w.uvpaa + ' in ' + w.ms + ' ms · ' + (w.native ? 'native function' :
+        'replaced in the page') : w.state,
+      hint:'Both cloud browsers answer true (a password manager answers in the page), so it never decides.' });
     R.push({ lv:'grey', nm:'OS version (UA-CH)', val:b.platVer === null ? '…' : JSON.stringify(b.platVer),
       hint:'Changes with every OS update; kept for comparison only.' });
     return R;
   }
 
   function exportJson(){
-    return JSON.stringify({ tool:'grok-box-lab', v:1, at:new Date().toISOString(), elapsed:t(), ua:navigator.userAgent,
-      build:S.build, gpu:S.gpu, loc:S.loc, rtc:S.rtc, webauthn:S.wa, museHost:S.mx, signs:signs(),
-      verdict:verdict()[1] }, null, 2);
+    return JSON.stringify({ tool:'cloud-box-lab', v:2, at:new Date().toISOString(), elapsed:t(),
+      ua:navigator.userAgent, build:S.build, gpu:S.gpu, strip:S.strip, frame:S.frame, voices:S.voices,
+      nocaveat:S.nocav, fps:S.fps, drm:S.drm, ai:S.ai, webauthn:S.wa, overlayHost:S.mx, result:gates() }, null, 2);
   }
 
   var tb = document.getElementById('gx-rows'), vd = document.getElementById('gx-verdict');
   function paint(){
-    var v = verdict(), parts = v[1].split(' — ');
-    vd.className = 'gd-verdict ' + v[0];
+    var c = gates(), parts = c.big.split(' — ');
+    vd.className = 'gd-verdict ' + c.cls;
     vd.innerHTML = '<div class="big">' + esc(parts[0]) + '</div><div class="sub">' +
-      esc(parts.slice(1).join(' — ') || 'Product-architecture signs only.') + '</div>';
+      esc(parts.slice(1).join(' — ') || 'Gated reads: platform, graphics, brand and strip, then voices.') + '</div>';
     tb.innerHTML = rows().map(function(r){
       if (r.sec) return '<tr><th class="sec" colspan="4">' + esc(r.sec) + '</th></tr>';
       return '<tr class="' + r.lv + '"><td class="st">' + ICON[r.lv] + '</td><td class="nm">' + esc(r.nm) +
-        '</td><td class="val">' + esc(r.val).replace(/\n/g, '<br>') + '</td><td class="hint">' + esc(r.hint) + '</td></tr>';
+        '</td><td class="val">' + esc(r.val).replace(/\n/g, '<br>') + '</td><td class="hint">' + esc(r.hint) +
+        '</td></tr>';
     }).join('');
     var j = document.getElementById('gx-json'); if (j.style.display !== 'none') j.textContent = exportJson();
   }
 
   function run(){
-    S.at = t(); S.build = readBuild(); S.gpu = readGpu(); S.loc = readLoc(); S.mx = museHost(); paint();
-    probeRtc().then(paint); probeWebAuthn().then(paint);
+    S.at = t(); S.build = readBuild(); S.gpu = readGpu(); S.strip = readStrip(); S.frame = readFrame();
+    S.mx = overlayHost(); readNoCaveat(); paint();
+    readVoices().then(paint);
+    readFps().then(paint);
+    readDrm().then(paint);
+    readAi().then(paint);
+    readWebAuthn().then(paint);
   }
   document.getElementById('gx-rerun').addEventListener('click', run);
   document.getElementById('gx-copy').addEventListener('click', function(){
@@ -2483,10 +2594,11 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     } catch(e){ b.textContent = 'Copy blocked — use Show JSON'; }
   });
   document.getElementById('gx-showjson').addEventListener('click', function(){
-    var j = document.getElementById('gx-json'); j.style.display = j.style.display === 'none' ? 'block' : 'none'; paint();
+    var j = document.getElementById('gx-json'); j.style.display = j.style.display === 'none' ? 'block' : 'none';
+    paint();
   });
   run();
-  setInterval(function(){ var m = museHost(); if (m !== S.mx){ S.mx = m; paint(); } }, 1000);
+  setInterval(function(){ var m = overlayHost(); if (m !== S.mx){ S.mx = m; paint(); } }, 1000);
 })();
 </script>
 </body>
