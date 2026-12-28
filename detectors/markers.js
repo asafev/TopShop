@@ -294,7 +294,9 @@ function osFonts() {
 }
 
 // Holds 3.5 GB blocks until a commit fails: RAM plus page file, which no persona layer rewrites.
+// Opt-in: it can push a small VM into paging for minutes.
 function commitCeiling() {
+    if (!/[?&]mem=1/.test(location.search)) return 'off (add &mem=1)';
     const held = [];
     let err = 'none';
     try {
@@ -328,6 +330,8 @@ function fnv(str) {
     return h.toString(16);
 }
 
+const { VENDOR_MARKERS } = await import('./vendorProbes.js' + VERSION);
+
 export const MARKERS = [
     { key: 'realms', ms: 15000, run: realms },
     { key: 'memt', ms: 1500, run: memoryTruth },
@@ -342,4 +346,5 @@ export const MARKERS = [
     { key: 'osf', ms: 1500, run: osFonts },
     { key: 'memc', ms: 4000, run: commitCeiling },
     { key: 'win', ms: 500, run: windowShape },
+    ...VENDOR_MARKERS,
 ];
