@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><title>env check</title>
+<style>body{font:14px sans-serif;margin:16px}pre{white-space:pre-wrap;word-break:break-all;border:1px solid #999;padding:8px}</style>
+<h3>RESULTS</h3><pre id=o>running…</pre>
+<script type=module>
+import { collectPersona } from './detectors/personaProbes.js';
+const o = document.getElementById('o');
+const x = await collectPersona(4000);
+o.textContent = Object.entries(x).map(([k, v]) => k + ': ' + JSON.stringify(v)).join('\n') + '\ndone: 1';
+</script>

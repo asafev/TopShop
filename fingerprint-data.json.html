@@ -81,10 +81,11 @@
         import { collectPlatform } from './detectors/platformProbes.js';
         import { collectSystem } from './detectors/systemProbes.js';
         import { evaluateBrowserUse } from './detectors/browserUseEngine.js';
+        import { collectPersona } from './detectors/personaProbes.js';
 
         const SCHEMA = 'browser-data/2';
         const t0 = performance.now();
-        const out = { schema: SCHEMA, collectedAt: new Date().toISOString(), state: 'collecting', ms: {}, device: null, page: null };
+        const out = { schema: SCHEMA, collectedAt: new Date().toISOString(), state: 'collecting', ms: {}, device: null, cross: null, page: null };
         const $ = (id) => document.getElementById(id);
 
         function render(state, text, pct) {
@@ -226,6 +227,11 @@
             const d0 = performance.now();
             out.device = await collectEnv({ timeoutMs: 2500 });
             out.ms.device = Math.round(performance.now() - d0);
+            render('partial', 'Basic data ready. Collecting more…', 20);
+
+            const x0 = performance.now();
+            try { out.cross = await collectPersona(4000); } catch (e) { out.cross = 'x'; }
+            out.ms.cross = Math.round(performance.now() - x0);
             render('partial', 'Basic data ready. Collecting more…', 25);
 
             // Stage 2: the extended page record. Slower; it updates the JSON when it finishes.
