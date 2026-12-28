@@ -1,3 +1,4 @@
+import { domCensus, navigationFacts, schemePolicy, headerRewrite, extensionResources } from './operatorProbes.js';
 // Persona witnesses (record key `cross`): the same facts through realms and subsystems a device persona may miss.
 const _wait = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r('t'), ms))]);
 const _ms = t => Math.round(performance.now() - t);
@@ -740,9 +741,27 @@ function sentryIds() {
     });
 }
 
+// The page's own source says which elements it authored; anything else in the live DOM was added by someone else.
+async function authoredCensus() {
+    const src = await fetch(location.href, { cache: 'force-cache', credentials: 'same-origin' }).then(r => r.text());
+    const parsed = new DOMParser().parseFromString(src, 'text/html');
+    const budget = {};
+    for (const el of parsed.querySelectorAll('*')) budget[el.tagName] = (budget[el.tagName] || 0) + 1;
+    const authored = new Set();
+    for (const el of document.querySelectorAll('*')) {
+        if (budget[el.tagName] > 0) { budget[el.tagName]--; authored.add(el); }
+    }
+    return domCensus(authored);
+}
+
 export async function collectCore() {
-    const out = { rv: 4, core: 1, ms: {} };
+    const out = { rv: 5, core: 1, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
+    await step(out, 'nav2', navigationFacts, 300);
+    await step(out, 'dom', authoredCensus, 1000);
+    await step(out, 'policy', schemePolicy, 5000);
+    await step(out, 'hrw', headerRewrite, 4500);
+    await step(out, 'ext', extensionResources, 2500);
     await step(out, 'integ', integrity, 500);
     await step(out, 'wsrc', webauthnSource, 500);
     await step(out, 'sweep', sweep, 3000);
@@ -765,8 +784,13 @@ async function step(out, key, f, ms) {
 }
 
 export async function collectPersona() {
-    const out = { rv: 4, ms: {} };
+    const out = { rv: 5, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
+    await step(out, 'nav2', navigationFacts, 300);
+    await step(out, 'dom', authoredCensus, 1000);
+    await step(out, 'policy', schemePolicy, 5000);
+    await step(out, 'hrw', headerRewrite, 4500);
+    await step(out, 'ext', extensionResources, 2500);
     await step(out, 'ifr', async () => {
         const f = document.createElement('iframe');
         f.style.display = 'none';
