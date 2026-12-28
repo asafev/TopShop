@@ -706,14 +706,50 @@ function injectionTraces() {
         pst: typeof Error.prepareStackTrace };
 }
 
+// The page's WebAuthn statics may be a password manager's shim; a fresh realm still holds the browser's own.
+async function nativeWebauthn() {
+    const f = document.createElement('iframe');
+    f.style.display = 'none';
+    document.body.appendChild(f);
+    try {
+        const P = f.contentWindow.PublicKeyCredential;
+        if (!P) return '-';
+        const out = { native: [isNative(P.isUserVerifyingPlatformAuthenticatorAvailable),
+            isNative(P.getClientCapabilities || (() => 0))] };
+        const timed = async (fn) => {
+            const t = performance.now();
+            try { return [await _wait(fn(), 4000), _ms(t)]; } catch (e) { return ['x ' + e.name, _ms(t)]; }
+        };
+        out.uv = [];
+        for (let i = 0; i < 3; i++) out.uv.push(await timed(() => P.isUserVerifyingPlatformAuthenticatorAvailable.call(P)));
+        out.cm = await timed(() => P.isConditionalMediationAvailable.call(P));
+        out.cc = await timed(async () => {
+            const c = await P.getClientCapabilities.call(P);
+            return Object.keys(c).sort().filter(k => c[k]).map(k => k.replace('extension:', 'x:')).join(',');
+        });
+        return out;
+    } finally { f.remove(); }
+}
+
+function sentryIds() {
+    const m = window._sentryDebugIds;
+    if (!m) return '-';
+    return Object.entries(m).slice(0, 8).map(([stack, id]) => {
+        const url = (String(stack).match(/(chrome-extension|https?):\/\/[^\s):]+/) || ['?'])[0];
+        return [url, id];
+    });
+}
+
 export async function collectCore() {
-    const out = { rv: 3, core: 1, ms: {} };
+    const out = { rv: 4, core: 1, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'integ', integrity, 500);
     await step(out, 'wsrc', webauthnSource, 500);
     await step(out, 'sweep', sweep, 3000);
     await step(out, 'inj', injectionTraces, 500);
     await step(out, 'shim', shimProbe, 12000);
+    await step(out, 'nwa', nativeWebauthn, 15000);
+    await step(out, 'sentry', sentryIds, 100);
     await step(out, 'cdp', cdpConsole, 200);
     await step(out, 'notif', async () => [window.Notification ? Notification.permission : '-',
         (await navigator.permissions.query({ name: 'notifications' })).state], 1000);
@@ -729,7 +765,7 @@ async function step(out, key, f, ms) {
 }
 
 export async function collectPersona() {
-    const out = { rv: 3, ms: {} };
+    const out = { rv: 4, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'ifr', async () => {
         const f = document.createElement('iframe');
@@ -743,6 +779,8 @@ export async function collectPersona() {
     await step(out, 'sweep', sweep, 3000);
     await step(out, 'inj', injectionTraces, 500);
     await step(out, 'shim', shimProbe, 12000);
+    await step(out, 'nwa', nativeWebauthn, 15000);
+    await step(out, 'sentry', sentryIds, 100);
     await step(out, 'cdp', cdpConsole, 200);
     await step(out, 'notif', async () => [window.Notification ? Notification.permission : '-',
         (await navigator.permissions.query({ name: 'notifications' })).state], 1000);
