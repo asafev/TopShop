@@ -756,7 +756,7 @@ async function authoredCensus() {
 }
 
 export async function collectCore() {
-    const out = { rv: 6, core: 1, ms: {} };
+    const out = { rv: 7, core: 1, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'nav2', navigationFacts, 300);
     await step(out, 'dom', authoredCensus, 1000);
@@ -786,7 +786,7 @@ async function step(out, key, f, ms) {
 }
 
 export async function collectPersona() {
-    const out = { rv: 6, ms: {} };
+    const out = { rv: 7, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'nav2', navigationFacts, 300);
     await step(out, 'dom', authoredCensus, 1000);

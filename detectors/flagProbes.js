@@ -1,4 +1,6 @@
 // Launch-flag and policy tells: values a stock, user-run Chrome never shows unless its launcher or admin changed them.
+import { CTORS_159 } from './ctorBaseline.js';
+
 const wait = (p, ms) => Promise.race([Promise.resolve(p), new Promise(r => setTimeout(() => r('t'), ms))]);
 const fnv = (s) => {
     let h = 0x811c9dc5;
@@ -122,7 +124,10 @@ const MEDIA = ['prefers-reduced-motion: reduce', 'prefers-reduced-transparency: 
 function globalsPrint() {
     const names = Object.getOwnPropertyNames(window);
     const ctors = names.filter(n => /^[A-Z]/.test(n)).sort();
-    return [names.length, ctors.length, fnv(ctors.join(','))];
+    const base = new Set(CTORS_159), have = new Set(ctors);
+    return [names.length, ctors.length, fnv(ctors.join(',')),
+        'missing:' + CTORS_159.filter(n => !have.has(n)).join(','),
+        'extra:' + ctors.filter(n => !base.has(n)).join(',')];
 }
 
 function protocols() {
