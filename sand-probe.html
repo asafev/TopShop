@@ -209,6 +209,23 @@
     return r;
   }
 
+  // A person cannot press inside a hidden page, or type into a window that does not have focus.
+  const inputState = { press: {}, key: {} };
+  function stateAtInput(doc, kind) {
+    const vis = document.visibilityState;
+    const foc = document.hasFocus();
+    const k = vis + '/' + (foc ? 'focus' : 'nofocus');
+    inputState[kind][k] = (inputState[kind][k] || 0) + 1;
+    if (vis !== 'visible') flag('A9-input-while-hidden', 'A', kind + ' while ' + vis);
+    if (kind === 'key' && !foc) flag('A10-keys-without-focus', 'A', 'keydown while document.hasFocus() is false');
+  }
+  const pageState = [];
+  const notePage = (what) => { if (pageState.length < 40) pageState.push(now() + ':' + what); };
+  document.addEventListener('visibilitychange', () => notePage('vis=' + document.visibilityState));
+  window.addEventListener('focus', (e) => { if (e.target === window) notePage('focus'); });
+  window.addEventListener('blur', (e) => { if (e.target === window) notePage('blur'); });
+  notePage('start vis=' + document.visibilityState + ' focus=' + document.hasFocus());
+
   // Everything below is attached once per document: the page and the same-origin card frame.
   function instrument(win, key) {
     const doc = win.document;
@@ -218,6 +235,7 @@
     function onPointerish(e) {
       const r = recordEvent(e, key);
       if (!e.isTrusted) return;
+      if (e.type === 'pointerdown' || e.type === 'mousedown') stateAtInput(doc, 'press');
       lastUserInput = r.t;
       if (e.type === 'pointerdown' || e.type === 'mousedown') lastPress[key] = r.t;
       if (e.type === 'mousemove') lastMove = r;
@@ -235,7 +253,7 @@
 
     win.addEventListener('keydown', (e) => {
       const r = recordEvent(e, key);
-      if (e.isTrusted) { lastUserInput = r.t; lastPress[key] = r.t; keysSinceFocus++; }
+      if (e.isTrusted) { lastUserInput = r.t; lastPress[key] = r.t; keysSinceFocus++; stateAtInput(doc, 'key'); }
     }, { capture: true });
     win.addEventListener('keyup', (e) => recordEvent(e, key), { capture: true });
 
@@ -409,7 +427,7 @@
       const counts = {};
       for (const e of events) counts[(e.trusted ? '' : 'untrusted:') + e.type] = (counts[(e.trusted ? '' : 'untrusted:') + e.type] || 0) + 1;
       document.getElementById('dump').value = JSON.stringify({ v: 2, env, flags: list, counts, fieldSnaps, activeSeen,
-        mutations: mutations.slice(-60), events: events.slice(-80) });
+        inputState, pageState, mutations: mutations.slice(-60), events: events.slice(-80) });
     });
   }
   const median = (a) => {
@@ -422,6 +440,7 @@
     for (const v of a) m[v] = (m[v] || 0) + 1;
     return Object.entries(m).map(([k, n]) => k + ':' + n).join(' ') || '-';
   };
+  const states = (m) => Object.entries(m).map(([k, n]) => k + ':' + n).join(' ') || '-';
   function profileText() {
     const tr = events.filter((e) => e.trusted);
     const of = (t) => tr.filter((e) => e.type === t);
@@ -467,6 +486,8 @@
       'p8 untrusted ' + tally(untrusted) + ' active main=' + activeSeen.main + ' frame=' + activeSeen.frame,
       'p9 env ' + env.renderer.slice(0, 60) + ' scr=' + env.screen + ' oi=' + env.outerInner + ' win=' + env.win +
         ' dpr=' + env.dpr,
+      'p11 at press ' + states(inputState.press) + ' at key ' + states(inputState.key) + ' page ' +
+        pageState.slice(0, 6).join(' '),
       'p10 route ' + env.route + ' heap=' + env.heap + ' dm=' + env.dm + ' hc=' + env.hc + ' ' + env.platform,
     ].join('\n');
   }
