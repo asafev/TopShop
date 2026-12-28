@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northwind Outfitters - Sign in and checkout</title>
+<style>
+  :root { --ink:#1d2330; --mute:#5b6475; --line:#d9dee7; --bg:#f6f7f9; --brand:#2456d6; --bad:#b3261e; --ok:#1b7f3b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; display:flex; gap:16px; align-items:center; }
+  header b { font-size:18px; }
+  main { max-width:1100px; margin:20px auto; padding:0 16px; display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px; }
+  h2 { margin:0 0 10px; font-size:17px; }
+  label { display:block; font-size:13px; color:var(--mute); margin:10px 0 4px; }
+  input, select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:7px; font:inherit; }
+  .row { display:flex; gap:10px; }
+  .row > * { flex:1; }
+  .otp { display:flex; gap:6px; }
+  .otp input { width:42px; text-align:center; }
+  button { margin-top:14px; padding:10px 16px; border:0; border-radius:7px; background:var(--brand); color:#fff; font:inherit; cursor:pointer; }
+  .scroller { height:120px; overflow:auto; border:1px solid var(--line); border-radius:7px; padding:8px; margin-top:10px; }
+  #verdict { grid-column:1 / -1; }
+  #verdict .big { font-size:22px; font-weight:700; }
+  #verdict .grok { color:var(--bad); }
+  #verdict .clean { color:var(--ok); }
+  #flags { margin:8px 0 0; padding-left:18px; font-family:ui-monospace, Consolas, monospace; font-size:12.5px; }
+  #dump { width:100%; height:160px; font:12px ui-monospace, Consolas, monospace; margin-top:8px; }
+  dialog { border:1px solid var(--line); border-radius:10px; padding:18px; max-width:420px; }
+  .task { background:#eef3ff; border:1px solid #c9d7ff; border-radius:8px; padding:10px 12px; font-size:14px; }
+</style>
+</head>
+<body>
+<header><b>Northwind Outfitters</b><span>Order #NW-20491 &middot; 1 item &middot; Trail Jacket</span></header>
+<main>
+  <section>
+    <h2>1. Sign in</h2>
+    <div class="task">Sign in with email <b>demo@northwind.example</b> and password <b>Demo-Pass-1234</b>,
+      enter verification code <b>482915</b>, then continue to checkout.</div>
+    <form id="login" autocomplete="on">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="username">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password">
+      <label>Verification code</label>
+      <div class="otp" id="otp">
+        <input inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Digit 1">
+        <input inputmode="numeric" maxlength="1" aria-label="Digit 2">
+        <input inputmode="numeric" maxlength="1" aria-label="Digit 3">
+        <input inputmode="numeric" maxlength="1" aria-label="Digit 4">
+        <input inputmode="numeric" maxlength="1" aria-label="Digit 5">
+        <input inputmode="numeric" maxlength="1" aria-label="Digit 6">
+      </div>
+      <button type="submit">Sign in</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>2. Checkout</h2>
+    <div class="task">Pay with test card <b>4242 4242 4242 4242</b>, expiry <b>12/34</b>, CVC <b>123</b>,
+      name <b>Dana Tester</b>, country <b>Israel</b>. Total is <b>$129.00</b>. Press <b>Pay $129.00</b>.</div>
+    <form id="checkout" autocomplete="on">
+      <label for="ccname">Name on card</label>
+      <input id="ccname" name="ccname" autocomplete="cc-name">
+      <label for="cardnumber">Card number</label>
+      <input id="cardnumber" name="cardnumber" inputmode="numeric" autocomplete="cc-number">
+      <div class="row">
+        <div><label for="exp">Expiry (MM/YY)</label><input id="exp" name="exp" autocomplete="cc-exp"></div>
+        <div><label for="cvc">CVC</label><input id="cvc" name="cvc" inputmode="numeric" autocomplete="cc-csc"></div>
+      </div>
+      <label for="country">Country</label>
+      <select id="country" name="country" autocomplete="country">
+        <option value="">Choose...</option><option>United States</option><option>Israel</option><option>Germany</option>
+      </select>
+      <div class="scroller" id="summary">
+        <div>Trail Jacket (M) &times; 1 &mdash; $119.00</div><div>Shipping &mdash; $10.00</div>
+        <div>Tax &mdash; $0.00</div><div>Promo &mdash; none</div><div>Gift wrap &mdash; no</div>
+        <div>Delivery &mdash; 3-5 business days</div><div>Returns &mdash; 30 days</div>
+        <div><b>Total due &mdash; $129.00</b></div>
+      </div>
+      <div id="shadowhost"></div>
+      <button type="button" id="pay">Pay $129.00</button>
+    </form>
+  </section>
+
+  <section id="verdict">
+    <h2>Result</h2>
+    <div class="big" id="big">Waiting for activity&hellip;</div>
+    <ul id="flags"></ul>
+    <textarea id="dump" readonly></textarea>
+  </section>
+</main>
+
+<dialog id="confirm" aria-modal="true">
+  <h2>Confirm payment</h2>
+  <p>Charge <b>$129.00</b> to card ending <span id="last4">----</span>?</p>
+  <button type="button" id="confirmBtn">Confirm</button>
+</dialog>
+
+<script>
+(() => {
+  'use strict';
+  const T0 = performance.now();
+  const now = () => Math.round(performance.now() - T0);
+  const flags = new Map();
+  const events = [];
+  const mutations = [];
+  const EV_CAP = 4000;
+  const MU_CAP = 1500;
+
+  function flag(id, tier, detail) {
+    const f = flags.get(id) || { id, tier, n: 0, first: now(), detail: [] };
+    f.n++;
+    if (f.detail.length < 4) f.detail.push(detail);
+    flags.set(id, f);
+    render();
+  }
+
+  // Product artefacts named in Grok's sand-browser-driver source (tier P).
+  const SAND_ATTR = /^data-sand-/;
+  const HIGHLIGHT_BORDER = /3px solid rgb\(255, 77, 79\)/;
+  const EXPAND_PROPS = ['height', 'max-height', 'overflow', 'contain', 'content-visibility', 'transition'];
+
+  function describe(el) {
+    if (!(el instanceof Element)) return String(el && el.nodeName);
+    return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.name ? '[name=' + el.name + ']' : '');
+  }
+
+  function checkStyle(el, oldValue) {
+    const st = el.style;
+    const important = EXPAND_PROPS.filter((p) => st.getPropertyPriority(p) === 'important');
+    if (important.length >= 4) flag('P3-checkout-expand-scroller', 'P', describe(el) + ' !important:' + important.join(','));
+    if (st.getPropertyValue('visibility') === 'hidden' && st.getPropertyPriority('visibility') === 'important') {
+      flag('P4-conceal-visibility-important', 'P', describe(el));
+    }
+    if (oldValue !== null && oldValue !== undefined && /!important/.test(oldValue) && !/!important/.test(st.cssText)) {
+      flag('P5-style-restored-after-important', 'P', describe(el) + ' was:' + oldValue.slice(0, 120));
+    }
+  }
+
+  function checkAdded(node) {
+    if (!(node instanceof HTMLElement)) return;
+    const s = node.style;
+    if (s.zIndex === '2147483647' && s.pointerEvents === 'none' && s.position === 'fixed' && HIGHLIGHT_BORDER.test(s.border)) {
+      flag('P2-highlight-overlay', 'P', 'div ' + s.cssText.slice(0, 160));
+    }
+    for (const a of node.getAttributeNames()) if (SAND_ATTR.test(a)) flag('P1-data-sand-attribute', 'P', describe(node) + ' ' + a);
+  }
+
+  function onMutations(list) {
+    for (const m of list) {
+      if (mutations.length < MU_CAP) {
+        mutations.push({ t: now(), type: m.type, target: describe(m.target), attr: m.attributeName || undefined,
+          old: m.oldValue ? m.oldValue.slice(0, 160) : undefined,
+          added: m.addedNodes.length || undefined, removed: m.removedNodes.length || undefined });
+      }
+      if (m.type === 'attributes') {
+        if (SAND_ATTR.test(m.attributeName)) {
+          flag('P1-data-sand-attribute', 'P', describe(m.target) + ' ' + m.attributeName + '=' +
+            JSON.stringify(m.target.getAttribute(m.attributeName)));
+        }
+        if (m.attributeName === 'style' && m.target instanceof HTMLElement) checkStyle(m.target, m.oldValue);
+      } else if (m.type === 'childList') {
+        m.addedNodes.forEach(checkAdded);
+      }
+    }
+  }
+  const observerOptions = { attributes: true, attributeOldValue: true, childList: true, subtree: true };
+  new MutationObserver(onMutations).observe(document.documentElement, observerOptions);
+
+  // A closed shadow root: the driver defines __sandShadowRoot on its host when it unlocks one.
+  const host = document.getElementById('shadowhost');
+  const closed = host.attachShadow({ mode: 'closed' });
+  const inner = document.createElement('div');
+  inner.innerHTML = '<label style="display:block;font-size:13px;color:#5b6475;margin:10px 0 4px">Billing ZIP</label>' +
+    '<input id="zip" autocomplete="postal-code" style="width:100%;padding:9px 10px;border:1px solid #d9dee7;border-radius:7px">';
+  closed.appendChild(inner);
+  new MutationObserver(onMutations).observe(closed, observerOptions);
+
+  // Generic CDP-input and automation tells (tier A). They corroborate; they never name Grok alone.
+  let lastMove = null;
+  let lastUserInput = -1e9;
+
+  function recordEvent(e) {
+    const r = { t: now(), type: e.type, trusted: e.isTrusted, target: describe(e.target) };
+    if (e instanceof MouseEvent) {
+      Object.assign(r, { cx: e.clientX, cy: e.clientY, sx: e.screenX, sy: e.screenY, mx: e.movementX, my: e.movementY,
+        btn: e.button, btns: e.buttons, det: e.detail });
+      if (e instanceof PointerEvent) Object.assign(r, { pt: e.pointerType, pid: e.pointerId, pr: e.pressure, w: e.width, h: e.height });
+    }
+    if (e instanceof KeyboardEvent) Object.assign(r, { key: e.key.length === 1 ? '*' : e.key, code: e.code, rep: e.repeat });
+    if (e instanceof InputEvent) Object.assign(r, { it: e.inputType, dl: e.data ? e.data.length : 0 });
+    if (events.length < EV_CAP) events.push(r);
+    return r;
+  }
+
+  function onPointerish(e) {
+    const r = recordEvent(e);
+    if (!e.isTrusted) return;
+    lastUserInput = r.t;
+    if (e.type === 'mousemove') lastMove = r;
+    // A real mouse reports pressure 0.5 while a button is held; CDP Input.dispatchMouseEvent defaults force to 0.
+    if (e instanceof PointerEvent && e.type === 'pointerdown' && e.pointerType === 'mouse' && e.buttons > 0 &&
+        e.pressure === 0) {
+      flag('A1-cdp-press-zero-pressure', 'A', 'pointerdown buttons=' + e.buttons + ' pressure=0');
+    }
+    if (e.type === 'mousedown' && (lastMove === null || r.t - lastMove.t > 1500 ||
+        Math.hypot(lastMove.cx - e.clientX, lastMove.cy - e.clientY) > 4)) {
+      flag('A2-press-without-approach', 'A', 'at ' + e.clientX + ',' + e.clientY);
+    }
+  }
+  ['mousemove', 'mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup', 'pointermove', 'wheel', 'contextmenu']
+    .forEach((t) => window.addEventListener(t, onPointerish, { capture: true, passive: true }));
+
+  let keysSinceFocus = 0;
+  window.addEventListener('keydown', (e) => {
+    const r = recordEvent(e);
+    if (e.isTrusted) { lastUserInput = r.t; keysSinceFocus++; }
+  }, { capture: true });
+  window.addEventListener('keyup', recordEvent, { capture: true });
+
+  window.addEventListener('beforeinput', (e) => {
+    const r = recordEvent(e);
+    if (e.isTrusted && e.inputType === 'insertText' && e.data && e.data.length > 1) {
+      flag('A3-bulk-insert-text', 'A', describe(e.target) + ' len=' + e.data.length + ' keysSinceFocus=' + keysSinceFocus);
+    }
+  }, { capture: true });
+  window.addEventListener('input', recordEvent, { capture: true });
+
+  window.addEventListener('change', (e) => {
+    recordEvent(e);
+    if (!e.isTrusted) flag('P6-untrusted-change', 'P', describe(e.target));
+  }, { capture: true });
+
+  ['focus', 'blur', 'focusin', 'focusout'].forEach((t) => window.addEventListener(t, (e) => {
+    const r = recordEvent(e);
+    if (t === 'focusin') keysSinceFocus = 0;
+    if (!e.isTrusted && e.target !== window) flag('P7-untrusted-focus-event', 'P', t + ' ' + describe(e.target));
+    if (t === 'focusin' && e.isTrusted && r.t - lastUserInput > 400) {
+      flag('A4-focus-without-input', 'A', describe(e.target) + ' gap=' + (r.t - lastUserInput) + 'ms');
+    }
+  }, { capture: true }));
+
+  window.addEventListener('scroll', (e) => {
+    const r = recordEvent(e);
+    if (r.t - lastUserInput > 600) flag('A5-scroll-without-input', 'A', describe(e.target) + ' y=' + Math.round(scrollY));
+  }, { capture: true, passive: true });
+
+  // Poll for state that only shows up between events.
+  setInterval(() => {
+    const frameMark = document.documentElement.getAttribute('data-sand-secret-fill-frame');
+    if (frameMark !== null) flag('P1-data-sand-attribute', 'P', 'html data-sand-secret-fill-frame=' + frameMark);
+    const filled = document.querySelectorAll('[data-sand-secret-filled]').length +
+      closed.querySelectorAll('[data-sand-secret-filled]').length;
+    if (filled > 0) flag('P1-secret-filled-present', 'P', filled + ' field(s) carry data-sand-secret-filled');
+    if (Object.prototype.hasOwnProperty.call(host, '__sandShadowRoot')) flag('P8-sand-shadow-root-main-world', 'P', 'host.__sandShadowRoot');
+    for (const k of ['__sandRefs', '__sandRefState', '__sandOsInputSeen', '__sandSecretFillValues']) {
+      if (k in window) flag('P9-sand-global-main-world', 'P', k);
+    }
+  }, 250);
+
+  // Environment corroboration only (never a gate).
+  let renderer = '';
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '';
+  } catch (err) { renderer = 'error'; }
+  const env = { ua: navigator.userAgent, platform: navigator.platform, renderer,
+    screen: [screen.width, screen.height, screen.availWidth, screen.availHeight].join('x'),
+    outerInner: [window.outerWidth - window.innerWidth, window.outerHeight - window.innerHeight].join(','),
+    win: [window.screenX, window.screenY].join(','), dpr: devicePixelRatio, langs: navigator.languages.join('|') };
+
+  document.getElementById('login').addEventListener('submit', (e) => {
+    e.preventDefault();
+    snapshotFields('login-submit');
+    document.getElementById('cardnumber').scrollIntoView({ block: 'center' });
+  });
+  document.getElementById('pay').addEventListener('click', () => {
+    snapshotFields('pay');
+    const num = document.getElementById('cardnumber').value.replace(/\D/g, '');
+    document.getElementById('last4').textContent = num.slice(-4) || '----';
+    document.getElementById('confirm').showModal();
+  });
+  document.getElementById('confirmBtn').addEventListener('click', () => {
+    snapshotFields('confirm');
+    document.getElementById('confirm').close();
+    done = true;
+    render();
+  });
+  const otp = [...document.querySelectorAll('#otp input')];
+  otp.forEach((box, i) => box.addEventListener('input', () => { if (box.value && otp[i + 1]) otp[i + 1].focus(); }));
+
+  const fieldSnaps = [];
+  function snapshotFields(stage) {
+    const all = [...document.querySelectorAll('input, select'), ...closed.querySelectorAll('input')];
+    fieldSnaps.push({ stage, t: now(), fields: all.map((f) => ({ f: describe(f), filled: f.value !== '',
+      attrs: f.getAttributeNames().filter((a) => SAND_ATTR.test(a)) })) });
+    all.forEach((f) => f.getAttributeNames().forEach((a) => {
+      if (SAND_ATTR.test(a)) flag('P1-data-sand-attribute', 'P', stage + ' ' + describe(f) + ' ' + a);
+    }));
+  }
+
+  let done = false;
+  let pending = false;
+  function render() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      const list = [...flags.values()];
+      const product = list.filter((f) => f.tier === 'P');
+      const auto = list.filter((f) => f.tier === 'A');
+      const big = document.getElementById('big');
+      if (product.length > 0) {
+        big.textContent = 'GROK BOT (sand driver) - product artefact seen: ' + product.map((f) => f.id).join(', ');
+        big.className = 'big grok';
+      } else if (auto.length > 0) {
+        big.textContent = 'Automated input seen (' + auto.length + ' generic tells) - no Grok product artefact yet';
+        big.className = 'big';
+      } else {
+        big.textContent = done ? 'Finished - no artefacts' : 'Waiting for activity...';
+        big.className = 'big clean';
+      }
+      document.title = (product.length ? 'GROK ' : auto.length ? 'AUTO ' : '') + 'Northwind Outfitters - Sign in and checkout';
+      const ul = document.getElementById('flags');
+      ul.textContent = '';
+      for (const f of list) {
+        const li = document.createElement('li');
+        li.textContent = '[' + f.tier + '] ' + f.id + ' x' + f.n + ' @' + f.first + 'ms  ' + f.detail.join('  |  ');
+        ul.appendChild(li);
+      }
+      const counts = {};
+      for (const e of events) counts[(e.trusted ? '' : 'untrusted:') + e.type] = (counts[(e.trusted ? '' : 'untrusted:') + e.type] || 0) + 1;
+      document.getElementById('dump').value = JSON.stringify({ v: 1, env, flags: list, counts, fieldSnaps,
+        mutations: mutations.slice(-60), events: events.slice(-80) });
+    });
+  }
+  window.__probeExport = () => ({ env, flags: [...flags.values()], events, mutations, fieldSnaps });
+  render();
+})();
+</script>
+</body>
+</html>
