@@ -504,6 +504,224 @@ async function sentHeaders() {
     };
 }
 
+const NATIVE_SRC = /^function [^(]*\(\) \{\s*\[native code\]\s*\}$/;
+const isNative = (f) => {
+    try { return NATIVE_SRC.test(Function.prototype.toString.call(f)); } catch (e) { return false; }
+};
+const srcOf = (f, max) => {
+    try { return Function.prototype.toString.call(f).slice(0, max); } catch (e) { return 'x ' + e; }
+};
+
+// Every function reachable from a global, its prototype and the live navigator objects, whose source is not native.
+function sweep() {
+    const found = [];
+    const seen = new Set();
+    const visit = (owner, label) => {
+        if (!owner || seen.has(owner)) return;
+        seen.add(owner);
+        let names;
+        try { names = Object.getOwnPropertyNames(owner); } catch (e) { return; }
+        for (const k of names) {
+            let d;
+            try { d = Object.getOwnPropertyDescriptor(owner, k); } catch (e) { continue; }
+            if (!d) continue;
+            for (const [kind, f] of [['v', d.value], ['g', d.get], ['s', d.set]]) {
+                if (typeof f !== 'function' || isNative(f)) continue;
+                found.push([label + '.' + k + (kind === 'v' ? '' : ':' + kind), f.name, f.length, fnv(srcOf(f, 1e6)),
+                    srcOf(f, 160)]);
+            }
+        }
+    };
+    for (const k of Object.getOwnPropertyNames(window)) {
+        let v;
+        try { v = window[k]; } catch (e) { continue; }
+        if (typeof v === 'function' && /^[A-Z]/.test(k)) { visit(v, k); visit(v.prototype, k + '.prototype'); }
+    }
+    visit(window, 'window');
+    const n = navigator;
+    for (const [k, o] of [['navigator', n], ['credentials', n.credentials], ['mediaDevices', n.mediaDevices],
+        ['permissions', n.permissions], ['userAgentData', n.userAgentData], ['gpu', n.gpu], ['document', document],
+        ['Intl', Intl], ['Math', Math], ['JSON', JSON], ['Reflect', Reflect], ['console', console]]) visit(o, k);
+    return { n: found.length, fns: found.slice(0, 60) };
+}
+
+function webauthnSource() {
+    const P = window.PublicKeyCredential, C = window.CredentialsContainer;
+    const out = {};
+    const take = (label, f) => {
+        if (typeof f !== 'function') { out[label] = '-'; return; }
+        out[label] = isNative(f) ? 'native' : { name: f.name, len: f.length, own: Object.getOwnPropertyNames(f),
+            src: srcOf(f, 1500) };
+    };
+    if (P) {
+        for (const k of ['isUserVerifyingPlatformAuthenticatorAvailable', 'isConditionalMediationAvailable',
+            'getClientCapabilities', 'parseCreationOptionsFromJSON', 'parseRequestOptionsFromJSON', 'signalUnknownCredential',
+            'signalAllAcceptedCredentials', 'signalCurrentUserDetails']) {
+            const d = Object.getOwnPropertyDescriptor(P, k);
+            out[k + '.desc'] = d ? [d.writable, d.enumerable, d.configurable, d.get ? 'get' : 'value'] : '-';
+            take(k, P[k]);
+        }
+        take('PublicKeyCredential', P);
+        out.keys = Object.getOwnPropertyNames(P).join(',');
+    }
+    if (C) for (const k of ['get', 'create', 'store', 'preventSilentAccess']) take('cc.' + k, C.prototype[k]);
+    out.credOwn = navigator.credentials ? Object.getOwnPropertyNames(navigator.credentials) : '-';
+    return out;
+}
+
+// An Error whose `stack` getter fires when logged means something is serialising console arguments (a CDP client).
+function cdpConsole() {
+    let hits = 0;
+    const e = new Error('probe');
+    Object.defineProperty(e, 'stack', { configurable: true, get() { hits++; return ''; } });
+    console.debug(e);
+    return hits;
+}
+
+const SELF_FILE = import.meta.url;
+
+// V8 call sites at this point: the frames above us belong to whoever called into our getter or hook.
+function stackHere() {
+    const prev = Error.prepareStackTrace;
+    let cs = [];
+    try {
+        Error.prepareStackTrace = (e, s) => s;
+        const holder = {};
+        Error.captureStackTrace(holder);
+        cs = holder.stack || [];
+    } catch (e) { cs = []; } finally { Error.prepareStackTrace = prev; }
+    return cs.slice(1, 9).map((c) => {
+        const file = c.getScriptNameOrSourceURL() || c.getFileName() || (c.isEval() ? 'eval:' + c.getEvalOrigin() : '');
+        return [c.getFunctionName() || c.getMethodName() || '?', file === SELF_FILE ? 'self' : (file || '(none)'),
+            c.getLineNumber(), c.getColumnNumber(), (c.isNative() ? 'N' : '') + (c.isAsync() ? 'A' : '')
+            + (c.isToplevel() ? 'T' : '') + (c.isConstructor() ? 'C' : '')];
+    });
+}
+const foreign = (frames) => frames.some(f => f[1] !== 'self' && !String(f[1]).startsWith(location.origin)
+    && !(f[1] === '(none)' && f[2] === null));
+const foreignOnly = (frames) => frames.filter(f => f[1] !== 'self' && !String(f[1]).startsWith(location.origin)
+    && !(f[1] === '(none)' && f[2] === null));
+const ORIG_STRINGIFY = JSON.stringify;
+
+function summarize(v) {
+    try {
+        if (v instanceof Event) return 'Event:' + v.type + ':' + (v.detail !== undefined ? ORIG_STRINGIFY(v.detail) : '')
+            .slice(0, 200);
+        if (typeof v === 'object' && v !== null) return ORIG_STRINGIFY(v).slice(0, 300);
+        return String(v).slice(0, 200);
+    } catch (e) { return 'unserialisable:' + Object.prototype.toString.call(v); }
+}
+
+async function shimProbe() {
+    const out = { calls: [], msgs: [], traps: {} };
+    const onMsg = (e) => out.msgs.length < 20 && out.msgs.push([e.origin, e.source === window ? 'self' : String(e.source),
+        summarize(e.data)]);
+    window.addEventListener('message', onMsg, true);
+    const restore = [];
+    let busy = false;
+    const hook = (obj, key, label) => {
+        const orig = obj && obj[key];
+        if (typeof orig !== 'function') return;
+        const wrapped = function (...a) {
+            if (!busy) {
+                busy = true;
+                try {
+                    const fr = stackHere();
+                    if (foreign(fr) && out.calls.length < 25) out.calls.push([label, summarize(a[0]), foreignOnly(fr)]);
+                } finally { busy = false; }
+            }
+            return orig.apply(this, a);
+        };
+        try { obj[key] = wrapped; restore.push(() => { obj[key] = orig; }); } catch (e) { /* frozen */ }
+    };
+    hook(window, 'postMessage', 'postMessage');
+    hook(EventTarget.prototype, 'dispatchEvent', 'dispatchEvent');
+    hook(EventTarget.prototype, 'addEventListener', 'addEventListener');
+    hook(window, 'fetch', 'fetch');
+    hook(MessagePort.prototype, 'postMessage', 'port.postMessage');
+    hook(Promise, 'resolve', 'Promise.resolve');
+    hook(Promise.prototype, 'then', 'Promise.then');
+    hook(JSON, 'stringify', 'JSON.stringify');
+    hook(JSON, 'parse', 'JSON.parse');
+    hook(Object, 'freeze', 'Object.freeze');
+    hook(crypto, 'getRandomValues', 'crypto.getRandomValues');
+    hook(crypto, 'randomUUID', 'crypto.randomUUID');
+    const P = window.PublicKeyCredential;
+    const run = async (label, f) => {
+        const t = performance.now();
+        try { out.traps[label] = ['ok', summarize(await _wait(f(), 2000)), _ms(t)]; } catch (e) {
+            out.traps[label] = ['err', (e && e.name) + ':' + String(e && e.message).slice(0, 100), _ms(t)];
+        }
+    };
+    const trapOpts = (tag) => {
+        const o = {};
+        for (const k of ['publicKey', 'mediation', 'signal', 'password', 'identity', 'otp', 'federated', 'digital']) {
+            Object.defineProperty(o, k, { enumerable: true, get() {
+                out.traps[tag + '.order'] = (out.traps[tag + '.order'] || '') + k[0] + k[1];
+                const fr = foreignOnly(stackHere());
+                if (fr.length) (out.traps[tag + '.frames'] = out.traps[tag + '.frames'] || []).push([k, fr]);
+                if (k === 'publicKey') throw new Error('trap-' + tag);
+                return undefined;
+            } });
+        }
+        return o;
+    };
+    try {
+        if (P) {
+            await run('isUVPAA', () => P.isUserVerifyingPlatformAuthenticatorAvailable());
+            if (P.getClientCapabilities) await run('caps', () => P.getClientCapabilities());
+            if (P.isConditionalMediationAvailable) await run('condMed', () => P.isConditionalMediationAvailable());
+            await run('isUVPAA.bound', () => P.isUserVerifyingPlatformAuthenticatorAvailable.call(undefined));
+            await run('isUVPAA.new', async () => { try { return new P.isUserVerifyingPlatformAuthenticatorAvailable(); }
+                catch (e) { return 'throws:' + e.name; } });
+        }
+        if (navigator.credentials) {
+            await run('get', () => navigator.credentials.get(trapOpts('get')));
+            await run('create', () => navigator.credentials.create(trapOpts('create')));
+        }
+        await new Promise(r => setTimeout(r, 400));
+    } finally {
+        restore.reverse().forEach(f => f());
+        window.removeEventListener('message', onMsg, true);
+    }
+    return out;
+}
+
+function injectionTraces() {
+    const f = document.createElement('iframe');
+    f.style.display = 'none';
+    document.body.appendChild(f);
+    const fresh = new Set(Object.getOwnPropertyNames(f.contentWindow));
+    const ifrExtra = Object.getOwnPropertyNames(f.contentWindow).length;
+    f.remove();
+    const extra = Object.getOwnPropertyNames(window).filter(k => !fresh.has(k));
+    const symbols = Object.getOwnPropertySymbols(window).map(s => s.toString());
+    const res = performance.getEntriesByType('resource').map(e => e.name)
+        .filter(n => !n.startsWith(location.origin)).map(n => n.slice(0, 120));
+    const scripts = [...document.scripts].map(s => (s.src ? s.src.replace(location.origin, '') : 'inline:'
+        + fnv(s.textContent)) + (s.type ? ':' + s.type : ''));
+    const docKeys = Object.getOwnPropertyNames(document);
+    const proto = Object.getPrototypeOf(window) === Window.prototype ? '' : 'window-proto-changed';
+    return { extra, ifrExtra, symbols, res, scripts, docKeys, proto, stackLimit: Error.stackTraceLimit,
+        pst: typeof Error.prepareStackTrace };
+}
+
+export async function collectCore() {
+    const out = { rv: 3, core: 1, ms: {} };
+    await step(out, 'main', () => navRealm(window), 1500);
+    await step(out, 'integ', integrity, 500);
+    await step(out, 'wsrc', webauthnSource, 500);
+    await step(out, 'sweep', sweep, 3000);
+    await step(out, 'inj', injectionTraces, 500);
+    await step(out, 'shim', shimProbe, 12000);
+    await step(out, 'cdp', cdpConsole, 200);
+    await step(out, 'notif', async () => [window.Notification ? Notification.permission : '-',
+        (await navigator.permissions.query({ name: 'notifications' })).state], 1000);
+    await step(out, 'gl', () => { const g = glInfo('webgl'); return [g.renderer, g.xlv]; }, 1000);
+    await step(out, 'quota', async () => Math.round((await navigator.storage.estimate()).quota / 1048576), 1000);
+    return out;
+}
+
 async function step(out, key, f, ms) {
     const t = performance.now();
     try { out[key] = await _wait(Promise.resolve().then(f), ms); } catch (e) { out[key] = 'x ' + (e && e.message); }
@@ -511,7 +729,7 @@ async function step(out, key, f, ms) {
 }
 
 export async function collectPersona() {
-    const out = { rv: 2, ms: {} };
+    const out = { rv: 3, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'ifr', async () => {
         const f = document.createElement('iframe');
@@ -521,6 +739,13 @@ export async function collectPersona() {
     }, 1500);
     await step(out, 'wk', () => viaWorker(WORKER_JS, 3000), 3100);
     await step(out, 'integ', integrity, 500);
+    await step(out, 'wsrc', webauthnSource, 500);
+    await step(out, 'sweep', sweep, 3000);
+    await step(out, 'inj', injectionTraces, 500);
+    await step(out, 'shim', shimProbe, 12000);
+    await step(out, 'cdp', cdpConsole, 200);
+    await step(out, 'notif', async () => [window.Notification ? Notification.permission : '-',
+        (await navigator.permissions.query({ name: 'notifications' })).state], 1000);
     await step(out, 'mq', mediaScreen, 500);
     await step(out, 'fc', () => ({ win: canvasFonts(WIN_FONTS), linux: canvasFonts(LINUX_FONTS),
         mac: canvasFonts(MAC_FONTS) }), 1500);
