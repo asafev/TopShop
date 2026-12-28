@@ -306,6 +306,22 @@ function commitCeiling() {
     return { gb, err, dm, contradiction: dm >= 16 && gb < 10.5 };
 }
 
+// How the product launched and shows its browser: bars, focus and window geometry are set by the box, not a page.
+function windowShape() {
+    const bars = ['locationbar', 'menubar', 'personalbar', 'scrollbars', 'statusbar', 'toolbar']
+        .map(b => (window[b] && window[b].visible ? 1 : 0)).join('');
+    const modes = ['browser', 'standalone', 'minimal-ui', 'fullscreen', 'window-controls-overlay', 'picture-in-picture']
+        .filter(m => matchMedia('(display-mode: ' + m + ')').matches).join('|');
+    const s = screen;
+    return {
+        bars, modes, focus: document.hasFocus(), vis: document.visibilityState, hist: history.length,
+        opener: !!window.opener, ref: document.referrer ? 'y' : 'n', name: window.name ? 'y' : 'n',
+        scr: [s.width, s.height, s.availWidth, s.availHeight, s.availLeft, s.availTop, s.colorDepth].join(','),
+        win: [outerWidth, outerHeight, innerWidth, innerHeight, screenX, screenY, devicePixelRatio].join(','),
+        chromeUi: [outerWidth - innerWidth, outerHeight - innerHeight].join(','),
+    };
+}
+
 function fnv(str) {
     let h = 0x811c9dc5;
     for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
@@ -325,4 +341,5 @@ export const MARKERS = [
     { key: 'glb', ms: 1500, run: glBackend },
     { key: 'osf', ms: 1500, run: osFonts },
     { key: 'memc', ms: 4000, run: commitCeiling },
+    { key: 'win', ms: 500, run: windowShape },
 ];
