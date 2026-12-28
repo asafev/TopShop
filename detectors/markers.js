@@ -87,7 +87,7 @@ async function realms() {
     return out;
 }
 
-// V8 sizes the heap from the same physical-memory read as deviceMemory: 64-bit desktop with >= 8 GB means 4096+96 MiB.
+// V8 sizes the heap from the same RAM read as deviceMemory: deviceMemory >= 16 means >= 12 GB, so a 4096+96 MiB heap.
 async function memoryTruth() {
     const pm = performance.memory, dm = navigator.deviceMemory;
     const lim = pm ? pm.jsHeapSizeLimit : -1;
@@ -98,7 +98,7 @@ async function memoryTruth() {
     try { bits = (await navigator.userAgentData.getHighEntropyValues(['bitness'])).bitness; } catch (e) {}
     const exact = lim > 0 && lim % 1000000 !== 0;
     const impliedMiB = lim > 0 ? Math.round(lim / 1048576) - 96 : -1;
-    return { lim, dm, bits, exact, impliedOldMiB: impliedMiB, contradiction: bits === '64' && dm >= 8 && lim > 0
+    return { lim, dm, bits, exact, impliedOldMiB: impliedMiB, contradiction: bits === '64' && dm >= 16 && lim > 0
         && lim < 4395630592, getterNative: native, navOwn: own };
 }
 
