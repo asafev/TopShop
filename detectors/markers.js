@@ -145,9 +145,36 @@ async function gpuMedia() {
     return out;
 }
 
+function vmTruth() {
+    let gl = 'none';
+    try {
+        const c = new OffscreenCanvas(1, 1).getContext('webgl');
+        const d = c && c.getExtension('WEBGL_debug_renderer_info');
+        gl = d ? c.getParameter(d.UNMASKED_RENDERER_WEBGL) : c ? 'masked' : 'none';
+    } catch (e) { gl = 'x:' + e.name; }
+    const soft = /SwiftShader|Basic Render|llvmpipe|softpipe/i.test(gl) ? 'soft'
+        : /none|masked|^x:/.test(gl) ? gl : 'hw';
+    const hc = navigator.hardwareConcurrency, dm = navigator.deviceMemory;
+    return { soft, hc, dm, bigNoGpu: soft === 'soft' && (hc >= 12 || dm >= 16) };
+}
+
+// An imported cookie jar (Grok's Chrome cookie import) brings cookies but not localStorage, so their ages split.
+function bornStamps() {
+    const now = Date.now();
+    const ck = (document.cookie.match(/(?:^|; )ap_born=(\d+)/) || [])[1];
+    let ls = null;
+    try { ls = localStorage.getItem('ap_born'); } catch (e) { ls = 'x'; }
+    const age = (v) => v && /^\d+$/.test(v) ? Math.round((now - +v) / 3600000) : null;
+    if (!ck) document.cookie = 'ap_born=' + now + '; max-age=31536000; path=/; SameSite=Lax; Secure';
+    try { if (!ls) localStorage.setItem('ap_born', String(now)); } catch (e) {}
+    return { cookieH: age(ck), localH: age(ls), split: !!ck && !ls };
+}
+
 export const MARKERS = [
     { key: 'realms', ms: 15000, run: realms },
     { key: 'memt', ms: 1500, run: memoryTruth },
     { key: 'flood2', ms: 1500, run: floodFresh },
     { key: 'gpum', ms: 5000, run: gpuMedia },
+    { key: 'vmt', ms: 1500, run: vmTruth },
+    { key: 'born', ms: 500, run: bornStamps },
 ];
