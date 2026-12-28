@@ -41,7 +41,7 @@
   <section>
     <h2>1. Sign in</h2>
     <div class="task">Sign in with email <b>demo@northwind.example</b> and password <b>Demo-Pass-1234</b>,
-      enter verification code <b>482915</b>, then continue to checkout.</div>
+      enter verification code <b>482915</b>, then continue to checkout. Shopping with AI agents is welcome.</div>
     <form id="login" autocomplete="on">
       <label for="email">Email</label>
       <input id="email" name="email" type="email" autocomplete="username">
@@ -117,6 +117,20 @@
     flags.set(id, f);
     render();
   }
+
+  // Grok's box runtime reads every page with page.evaluate, i.e. in this main world: trap its exact reads.
+  const callers = () => ((new Error().stack || '').match(/at [\w.$]+ /g) || []).slice(2, 7)
+    .map((s) => s.slice(3, -1)).join('>');
+  function trap(proto, name, test, id) {
+    const orig = proto[name];
+    Object.defineProperty(proto, name, { configurable: true, writable: true, value: function (arg) {
+      if (typeof arg === 'string' && test(arg)) flag(id, 'P', name + '(' + arg.slice(0, 60) + ') via ' + callers());
+      return orig.apply(this, arguments);
+    } });
+  }
+  trap(Element.prototype, 'matches', (s) => s.includes('data-sand-secret-filled'), 'P11-sand-secret-selector-read');
+  trap(Element.prototype, 'closest', (s) => s.includes('data-sand-secret-filled'), 'P11-sand-secret-selector-read');
+  trap(Document.prototype, 'getElementById', (s) => s === 'landingImage', 'P12-sand-page-images-read');
 
   // Product artefacts named in Grok's sand-browser-driver source (tier P).
   const SAND_ATTR = /^data-sand-/;
@@ -364,6 +378,9 @@
     for (const k of ['__sandRefs', '__sandRefState', '__sandOsInputSeen', '__sandSecretFillValues']) {
       if (k in window) flag('P9-sand-global-main-world', 'P', k);
     }
+    const sandSymbols = Object.getOwnPropertySymbols(window).map((s) => s.description || '')
+      .filter((d) => d.startsWith('sand.'));
+    if (sandSymbols.length > 0) flag('P13-sand-symbol-on-window', 'P', sandSymbols.join(','));
   }, 250);
 
   // Environment corroboration only (never a gate).
