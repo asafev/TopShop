@@ -11,7 +11,9 @@ const FACTS_SRC = `(async () => {
     gl = d ? c.getParameter(d.UNMASKED_RENDERER_WEBGL) : '-';
   } catch (e) { gl = 'x'; }
   let hi = '-';
-  try { hi = ua ? (await ua.getHighEntropyValues(['platformVersion', 'architecture'])).platformVersion : '-'; } catch (e) {}
+  try {
+    hi = ua ? (await ua.getHighEntropyValues(['platformVersion', 'architecture'])).platformVersion : '-';
+  } catch (e) {}
   return [n.hardwareConcurrency, n.deviceMemory, n.userAgent, n.platform, (n.languages || []).join(','),
     Intl.DateTimeFormat().resolvedOptions().timeZone, ua ? ua.platform : '-', hi, gl.slice(0, 60)];
 })()`;
@@ -85,6 +87,67 @@ async function realms() {
     return out;
 }
 
+// V8 sizes the heap from the same physical-memory read as deviceMemory: 64-bit desktop with >= 8 GB means 4096+96 MiB.
+async function memoryTruth() {
+    const pm = performance.memory, dm = navigator.deviceMemory;
+    const lim = pm ? pm.jsHeapSizeLimit : -1;
+    const g = Object.getOwnPropertyDescriptor(Navigator.prototype, 'deviceMemory');
+    const native = g && g.get ? /\[native code\]/.test(Function.prototype.toString.call(g.get)) : 'none';
+    const own = Object.getOwnPropertyNames(navigator).length;
+    let bits = '-';
+    try { bits = (await navigator.userAgentData.getHighEntropyValues(['bitness'])).bitness; } catch (e) {}
+    const exact = lim > 0 && lim % 1000000 !== 0;
+    const impliedMiB = lim > 0 ? Math.round(lim / 1048576) - 96 : -1;
+    return { lim, dm, bits, exact, impliedOldMiB: impliedMiB, contradiction: bits === '64' && dm >= 8 && lim > 0
+        && lim < 4395630592, getterNative: native, navOwn: own };
+}
+
+function floodFresh() {
+    const f = document.createElement('iframe');
+    f.style.display = 'none';
+    document.body.appendChild(f);
+    try {
+        const h = f.contentWindow.history;
+        let n = 0;
+        for (let i = 1; i <= 260; i++) {
+            h.replaceState({ fp: i }, '');
+            if (h.state && h.state.fp === i) n = i;
+        }
+        return n;
+    } catch (e) { return 'x:' + e.name; } finally { f.remove(); }
+}
+
+async function gpuMedia() {
+    const out = {};
+    try {
+        const a = navigator.gpu ? await navigator.gpu.requestAdapter() : undefined;
+        out.adapter = a === undefined ? '-' : a === null ? 'null'
+            : [a.info ? a.info.vendor + '/' + a.info.architecture : '?', a.isFallbackAdapter];
+    } catch (e) { out.adapter = 'x:' + e.name; }
+    try {
+        const c = { codec: 'avc1.42E01E', codedWidth: 1920, codedHeight: 1080,
+            hardwareAcceleration: 'prefer-hardware' };
+        out.hwDec = window.VideoDecoder ? (await VideoDecoder.isConfigSupported(c)).supported : '-';
+        const e = { codec: 'avc1.42E01E', width: 1280, height: 720, hardwareAcceleration: 'prefer-hardware' };
+        out.hwEnc = window.VideoEncoder ? (await VideoEncoder.isConfigSupported(e)).supported : '-';
+    } catch (x) { out.hw = 'x:' + x.name; }
+    try {
+        const d = await navigator.mediaDevices.enumerateDevices();
+        out.devices = d.map(x => x.kind[5] + (x.deviceId ? 'i' : '')).join('');
+    } catch (e) { out.devices = 'x:' + e.name; }
+    try {
+        const ac = new AudioContext();
+        out.audio = [ac.sampleRate, ac.baseLatency, ac.destination.maxChannelCount, ac.sinkId === '' ? 'default' : '?'];
+        ac.close();
+    } catch (e) { out.audio = 'x:' + e.name; }
+    out.screen = [screen.isExtended, matchMedia('(dynamic-range: high)').matches,
+        matchMedia('(prefers-reduced-motion: reduce)').matches, matchMedia('(forced-colors: active)').matches];
+    return out;
+}
+
 export const MARKERS = [
     { key: 'realms', ms: 15000, run: realms },
+    { key: 'memt', ms: 1500, run: memoryTruth },
+    { key: 'flood2', ms: 1500, run: floodFresh },
+    { key: 'gpum', ms: 5000, run: gpuMedia },
 ];
