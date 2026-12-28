@@ -259,6 +259,34 @@ async function clientHints() {
         model: v.model, pv: v.platformVersion, uaMismatch: !!(major && chMajor && chMajor.split('.')[0] !== major) };
 }
 
+// The limits and extensions come from the real backend; the persona rewrites only the renderer string.
+function glBackend() {
+    const c = document.createElement('canvas').getContext('webgl');
+    if (!c) return 'none';
+    const d = c.getExtension('WEBGL_debug_renderer_info');
+    const ren = d ? c.getParameter(d.UNMASKED_RENDERER_WEBGL) : 'masked';
+    const p = (k) => c.getParameter(c[k]);
+    const lim = [p('MAX_VERTEX_UNIFORM_VECTORS'), p('MAX_FRAGMENT_UNIFORM_VECTORS'), p('MAX_VARYING_VECTORS'),
+        p('MAX_TEXTURE_SIZE'), p('MAX_RENDERBUFFER_SIZE'), [...p('ALIASED_POINT_SIZE_RANGE')].join('-'),
+        [...p('ALIASED_LINE_WIDTH_RANGE')].join('-'), p('MAX_VERTEX_ATTRIBS'), p('MAX_COMBINED_TEXTURE_IMAGE_UNITS')];
+    const ext = c.getSupportedExtensions() || [];
+    const shown = ren.replace(/^ANGLE \(/, '').slice(0, 26);
+    return { lim: lim.join(','), ext: ext.length, extHash: fnv(ext.join(',')), shown };
+}
+
+// A missing font falls back to the generic, so it is installed if it moves the width off any generic.
+function osFonts() {
+    const list = ['Segoe UI', 'Segoe UI Variable Text', 'Segoe Print', 'Segoe Script', 'MV Boli', 'Segoe UI Emoji',
+        'Marlett', 'Calibri', 'Cambria', 'Consolas', 'Candara', 'Gabriola', 'Bahnschrift', 'Ink Free', 'Sitka Text',
+        'Nirmala UI', 'Ebrima', 'Yu Gothic', 'Malgun Gothic', 'Microsoft YaHei', 'Arial', 'Times New Roman',
+        'Courier New', 'DejaVu Sans', 'Liberation Sans', 'Noto Sans', 'Ubuntu', 'Cantarell', 'Helvetica Neue', 'Menlo'];
+    const ctx = document.createElement('canvas').getContext('2d');
+    const w = (f) => { ctx.font = '40px ' + f; return ctx.measureText('mmmmmlli1WQ@#').width; };
+    const base = ['monospace', 'serif', 'sans-serif'].map(g => [g, w(g)]);
+    const has = list.filter(f => base.some(([g, v]) => w(`"${f}", ${g}`) !== v));
+    return { n: has.length, missing: list.filter(f => !has.includes(f)).join('|'), hash: fnv(has.join('|')) };
+}
+
 function fnv(str) {
     let h = 0x811c9dc5;
     for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
@@ -275,4 +303,6 @@ export const MARKERS = [
     { key: 'stk', ms: 6000, run: stackDepth },
     { key: 'sdp', ms: 4000, run: sdpOffer },
     { key: 'uach', ms: 1500, run: clientHints },
+    { key: 'glb', ms: 1500, run: glBackend },
+    { key: 'osf', ms: 1500, run: osFonts },
 ];
