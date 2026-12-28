@@ -1,5 +1,3 @@
-import { collectFlags } from './flagProbes.js';
-import { domCensus, navigationFacts, schemePolicy, headerRewrite, extensionResources } from './operatorProbes.js';
 // Persona witnesses (record key `cross`): the same facts through realms and subsystems a device persona may miss.
 const _wait = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r('t'), ms))]);
 const _ms = t => Math.round(performance.now() - t);
@@ -581,6 +579,12 @@ function cdpConsole() {
 }
 
 const SELF_FILE = import.meta.url;
+// Siblings load with this module's own query, so one ?v= on the page refreshes every probe file past the CDN cache.
+const sibling = (f) => import(new URL('./' + f + new URL(import.meta.url).search, import.meta.url).href);
+async function siblings() {
+    const [flags, op, reg] = await Promise.all(['flagProbes.js', 'operatorProbes.js', 'markers.js'].map(sibling));
+    return { ...flags, ...op, ...reg };
+}
 
 // V8 call sites at this point: the frames above us belong to whoever called into our getter or hook.
 function stackHere() {
@@ -743,7 +747,7 @@ function sentryIds() {
 }
 
 // The page's own source says which elements it authored; anything else in the live DOM was added by someone else.
-async function authoredCensus() {
+async function authoredCensus(domCensus) {
     const src = await fetch(location.href, { cache: 'force-cache', credentials: 'same-origin' }).then(r => r.text());
     const parsed = new DOMParser().parseFromString(src, 'text/html');
     const budget = {};
@@ -756,14 +760,17 @@ async function authoredCensus() {
 }
 
 export async function collectCore() {
-    const out = { rv: 7, core: 1, ms: {} };
+    const { collectFlags, domCensus, navigationFacts, schemePolicy, headerRewrite, extensionResources, MARKERS }
+        = await siblings();
+    const out = { rv: 8, core: 1, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'nav2', navigationFacts, 300);
-    await step(out, 'dom', authoredCensus, 1000);
+    await step(out, 'dom', () => authoredCensus(domCensus), 1000);
     await step(out, 'policy', schemePolicy, 5000);
     await step(out, 'hrw', headerRewrite, 4500);
     await step(out, 'ext', extensionResources, 2500);
     await step(out, 'flags', collectFlags, 30000);
+    for (const m of MARKERS) await step(out, m.key, m.run, m.ms);
     await step(out, 'integ', integrity, 500);
     await step(out, 'wsrc', webauthnSource, 500);
     await step(out, 'sweep', sweep, 3000);
@@ -786,14 +793,17 @@ async function step(out, key, f, ms) {
 }
 
 export async function collectPersona() {
-    const out = { rv: 7, ms: {} };
+    const { collectFlags, domCensus, navigationFacts, schemePolicy, headerRewrite, extensionResources, MARKERS }
+        = await siblings();
+    const out = { rv: 8, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'nav2', navigationFacts, 300);
-    await step(out, 'dom', authoredCensus, 1000);
+    await step(out, 'dom', () => authoredCensus(domCensus), 1000);
     await step(out, 'policy', schemePolicy, 5000);
     await step(out, 'hrw', headerRewrite, 4500);
     await step(out, 'ext', extensionResources, 2500);
     await step(out, 'flags', collectFlags, 30000);
+    for (const m of MARKERS) await step(out, m.key, m.run, m.ms);
     await step(out, 'ifr', async () => {
         const f = document.createElement('iframe');
         f.style.display = 'none';

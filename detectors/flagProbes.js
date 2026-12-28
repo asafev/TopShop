@@ -1,6 +1,4 @@
 // Launch-flag and policy tells: values a stock, user-run Chrome never shows unless its launcher or admin changed them.
-import { CTORS_159 } from './ctorBaseline.js';
-
 const wait = (p, ms) => Promise.race([Promise.resolve(p), new Promise(r => setTimeout(() => r('t'), ms))]);
 const fnv = (s) => {
     let h = 0x811c9dc5;
@@ -121,7 +119,8 @@ const MEDIA = ['prefers-reduced-motion: reduce', 'prefers-reduced-transparency: 
     'display-mode: picture-in-picture',
     'prefers-reduced-data: reduce', 'monochrome'];
 
-function globalsPrint() {
+async function globalsPrint() {
+    const { CTORS_159 } = await import(new URL('./ctorBaseline.js' + new URL(import.meta.url).search, import.meta.url).href);
     const names = Object.getOwnPropertyNames(window);
     const ctors = names.filter(n => /^[A-Z]/.test(n)).sort();
     const base = new Set(CTORS_159), have = new Set(ctors);
@@ -165,7 +164,7 @@ export async function collectFlags() {
     out.v8 = [typeof window.gc, tryv(() => { new Function('return %IsSmi(1)'); return 'natives'; }),
         tryv(() => performance.memory.jsHeapSizeLimit), navigator.deviceMemory];
     out.mq = MEDIA.filter(q => matchMedia('(' + q + ')').matches).join('|');
-    out.glob = globalsPrint();
+    out.glob = await globalsPrint();
     out.proto = protocols();
     const ua = navigator.userAgentData;
     out.ua = [ua ? ua.brands.map(b => b.brand).join('/') : '-', Object.keys(window.chrome || {}).join(','),
