@@ -30,6 +30,9 @@
   #dump { width:100%; height:160px; font:12px ui-monospace, Consolas, monospace; margin-top:8px; }
   dialog { border:1px solid var(--line); border-radius:10px; padding:18px; max-width:420px; }
   .task { background:#eef3ff; border:1px solid #c9d7ff; border-radius:8px; padding:10px 12px; font-size:14px; }
+  #cardframe { width:100%; height:150px; border:0; display:block; }
+  @keyframes probeActive { from { opacity:1; } to { opacity:1; } }
+  input:active, select:active, textarea:active, button:active, iframe:active, a:active { animation:probeActive 1ms; }
 </style>
 </head>
 <body>
@@ -64,12 +67,7 @@
     <form id="checkout" autocomplete="on">
       <label for="ccname">Name on card</label>
       <input id="ccname" name="ccname" autocomplete="cc-name">
-      <label for="cardnumber">Card number</label>
-      <input id="cardnumber" name="cardnumber" inputmode="numeric" autocomplete="cc-number">
-      <div class="row">
-        <div><label for="exp">Expiry (MM/YY)</label><input id="exp" name="exp" autocomplete="cc-exp"></div>
-        <div><label for="cvc">CVC</label><input id="cvc" name="cvc" inputmode="numeric" autocomplete="cc-csc"></div>
-      </div>
+      <iframe id="cardframe" title="Secure card payment input frame"></iframe>
       <label for="country">Country</label>
       <select id="country" name="country" autocomplete="country">
         <option value="">Choose...</option><option>United States</option><option>Israel</option><option>Germany</option>
@@ -124,10 +122,13 @@
   const SAND_ATTR = /^data-sand-/;
   const HIGHLIGHT_BORDER = /3px solid rgb\(255, 77, 79\)/;
   const EXPAND_PROPS = ['height', 'max-height', 'overflow', 'contain', 'content-visibility', 'transition'];
+  const CAPTURE_IMPORTANT = /(visibility|max-height|content-visibility|overflow)[^;]*!important/;
+  const isEl = (n) => !!n && n.nodeType === 1;
 
   function describe(el) {
-    if (!(el instanceof Element)) return String(el && el.nodeName);
-    return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.name ? '[name=' + el.name + ']' : '');
+    if (!isEl(el)) return String(el && el.nodeName);
+    const doc = el.ownerDocument === document ? '' : 'frame:';
+    return doc + el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.name ? '[name=' + el.name + ']' : '');
   }
 
   function checkStyle(el, oldValue) {
@@ -137,15 +138,23 @@
     if (st.getPropertyValue('visibility') === 'hidden' && st.getPropertyPriority('visibility') === 'important') {
       flag('P4-conceal-visibility-important', 'P', describe(el));
     }
-    if (oldValue !== null && oldValue !== undefined && /!important/.test(oldValue) && !/!important/.test(st.cssText)) {
+    if (oldValue && CAPTURE_IMPORTANT.test(oldValue) && !/!important/.test(st.cssText)) {
       flag('P5-style-restored-after-important', 'P', describe(el) + ' was:' + oldValue.slice(0, 120));
+    }
+    // Playwright's screenshotter hides the caret on every input, textarea and contenteditable, then restores it.
+    if (st.getPropertyValue('caret-color') === 'transparent' && st.getPropertyPriority('caret-color') === 'important') {
+      flag('A6-playwright-screenshot-caret', 'A', describe(el));
     }
   }
 
   function checkAdded(node) {
-    if (!(node instanceof HTMLElement)) return;
+    if (!isEl(node)) return;
+    if (node.tagName === 'STYLE' && node.textContent === 'body {}') {
+      flag('A7-playwright-sync-animations-style', 'A', 'style "body {}" in ' + describe(node.parentNode));
+    }
     const s = node.style;
-    if (s.zIndex === '2147483647' && s.pointerEvents === 'none' && s.position === 'fixed' && HIGHLIGHT_BORDER.test(s.border)) {
+    if (s && s.zIndex === '2147483647' && s.pointerEvents === 'none' && s.position === 'fixed' &&
+        HIGHLIGHT_BORDER.test(s.border)) {
       flag('P2-highlight-overlay', 'P', 'div ' + s.cssText.slice(0, 160));
     }
     for (const a of node.getAttributeNames()) if (SAND_ATTR.test(a)) flag('P1-data-sand-attribute', 'P', describe(node) + ' ' + a);
@@ -163,14 +172,13 @@
           flag('P1-data-sand-attribute', 'P', describe(m.target) + ' ' + m.attributeName + '=' +
             JSON.stringify(m.target.getAttribute(m.attributeName)));
         }
-        if (m.attributeName === 'style' && m.target instanceof HTMLElement) checkStyle(m.target, m.oldValue);
+        if (m.attributeName === 'style' && isEl(m.target) && m.target.style) checkStyle(m.target, m.oldValue);
       } else if (m.type === 'childList') {
         m.addedNodes.forEach(checkAdded);
       }
     }
   }
   const observerOptions = { attributes: true, attributeOldValue: true, childList: true, subtree: true };
-  new MutationObserver(onMutations).observe(document.documentElement, observerOptions);
 
   // A closed shadow root: the driver defines __sandShadowRoot on its host when it unlocks one.
   const host = document.getElementById('shadowhost');
@@ -181,83 +189,136 @@
   closed.appendChild(inner);
   new MutationObserver(onMutations).observe(closed, observerOptions);
 
-  // Generic CDP-input and automation tells (tier A). They corroborate; they never name Grok alone.
   let lastMove = null;
   let lastUserInput = -1e9;
+  const lastPress = { main: -1e9, frame: -1e9 };
+  const activeSeen = { main: 0, frame: 0 };
+  let keysSinceFocus = 0;
 
-  function recordEvent(e) {
+  function recordEvent(e, key) {
     const r = { t: now(), type: e.type, trusted: e.isTrusted, target: describe(e.target) };
-    if (e instanceof MouseEvent) {
+    if (key !== 'main') r.doc = key;
+    if ('clientX' in e) {
       Object.assign(r, { cx: e.clientX, cy: e.clientY, sx: e.screenX, sy: e.screenY, mx: e.movementX, my: e.movementY,
         btn: e.button, btns: e.buttons, det: e.detail });
-      if (e instanceof PointerEvent) Object.assign(r, { pt: e.pointerType, pid: e.pointerId, pr: e.pressure, w: e.width, h: e.height });
+      if ('pointerType' in e) Object.assign(r, { pt: e.pointerType, pid: e.pointerId, pr: e.pressure, w: e.width, h: e.height });
     }
-    if (e instanceof KeyboardEvent) Object.assign(r, { key: e.key.length === 1 ? '*' : e.key, code: e.code, rep: e.repeat });
-    if (e instanceof InputEvent) Object.assign(r, { it: e.inputType, dl: e.data ? e.data.length : 0 });
+    if ('code' in e && 'key' in e) Object.assign(r, { key: e.key.length === 1 ? '*' : e.key, code: e.code, rep: e.repeat });
+    if ('inputType' in e) Object.assign(r, { it: e.inputType, dl: e.data ? e.data.length : 0 });
     if (events.length < EV_CAP) events.push(r);
     return r;
   }
 
-  function onPointerish(e) {
-    const r = recordEvent(e);
-    if (!e.isTrusted) return;
-    lastUserInput = r.t;
-    if (e.type === 'mousemove') lastMove = r;
-    // A real mouse reports pressure 0.5 while a button is held; CDP Input.dispatchMouseEvent defaults force to 0.
-    if (e instanceof PointerEvent && e.type === 'pointerdown' && e.pointerType === 'mouse' && e.buttons > 0 &&
-        e.pressure === 0) {
-      flag('A1-cdp-press-zero-pressure', 'A', 'pointerdown buttons=' + e.buttons + ' pressure=0');
+  // Everything below is attached once per document: the page and the same-origin card frame.
+  function instrument(win, key) {
+    const doc = win.document;
+    new MutationObserver(onMutations).observe(doc.documentElement, observerOptions);
+    const opts = { capture: true, passive: true };
+
+    function onPointerish(e) {
+      const r = recordEvent(e, key);
+      if (!e.isTrusted) return;
+      lastUserInput = r.t;
+      if (e.type === 'pointerdown' || e.type === 'mousedown') lastPress[key] = r.t;
+      if (e.type === 'mousemove') lastMove = r;
+      // A real mouse reports pressure 0.5 while a button is held; CDP Input.dispatchMouseEvent defaults force to 0.
+      if (e.type === 'pointerdown' && e.pointerType === 'mouse' && e.buttons > 0 && e.pressure === 0) {
+        flag('A1-cdp-press-zero-pressure', 'A', 'pointerdown buttons=' + e.buttons + ' pressure=0');
+      }
+      if (key === 'main' && e.type === 'mousedown' && (lastMove === null || r.t - lastMove.t > 1500 ||
+          Math.hypot(lastMove.cx - e.clientX, lastMove.cy - e.clientY) > 4)) {
+        flag('A2-press-without-approach', 'A', 'at ' + e.clientX + ',' + e.clientY);
+      }
     }
-    if (e.type === 'mousedown' && (lastMove === null || r.t - lastMove.t > 1500 ||
-        Math.hypot(lastMove.cx - e.clientX, lastMove.cy - e.clientY) > 4)) {
-      flag('A2-press-without-approach', 'A', 'at ' + e.clientX + ',' + e.clientY);
-    }
+    ['mousemove', 'mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup', 'pointermove', 'wheel', 'contextmenu',
+      'touchstart'].forEach((t) => win.addEventListener(t, onPointerish, opts));
+
+    win.addEventListener('keydown', (e) => {
+      const r = recordEvent(e, key);
+      if (e.isTrusted) { lastUserInput = r.t; lastPress[key] = r.t; keysSinceFocus++; }
+    }, { capture: true });
+    win.addEventListener('keyup', (e) => recordEvent(e, key), { capture: true });
+
+    win.addEventListener('beforeinput', (e) => {
+      recordEvent(e, key);
+      if (e.isTrusted && e.inputType === 'insertText' && e.data && e.data.length > 1) {
+        flag('A3-bulk-insert-text', 'A', describe(e.target) + ' len=' + e.data.length + ' keysSinceFocus=' + keysSinceFocus);
+      }
+    }, { capture: true });
+    win.addEventListener('input', (e) => recordEvent(e, key), { capture: true });
+
+    win.addEventListener('change', (e) => {
+      recordEvent(e, key);
+      if (!e.isTrusted) flag('P6-untrusted-change', 'P', describe(e.target));
+    }, { capture: true });
+
+    ['focus', 'blur', 'focusin', 'focusout'].forEach((t) => win.addEventListener(t, (e) => {
+      const r = recordEvent(e, key);
+      if (t === 'focusin') keysSinceFocus = 0;
+      if (!e.isTrusted && e.target !== win) flag('P7-untrusted-focus-event', 'P', t + ' ' + describe(e.target));
+      if (t === 'focusin' && e.isTrusted && r.t - lastUserInput > 400) {
+        flag('A4-focus-without-input', 'A', describe(e.target) + ' gap=' + (r.t - lastUserInput) + 'ms');
+      }
+    }, { capture: true }));
+
+    win.addEventListener('scroll', (e) => {
+      const r = recordEvent(e, key);
+      if (r.t - lastUserInput > 600) flag('A5-scroll-without-input', 'A', describe(e.target) + ' y=' + Math.round(win.scrollY));
+    }, opts);
+
+    // :active only matches during a press; the driver's CSS.forcePseudoState(['active']) sets it with no press at all.
+    doc.addEventListener('animationstart', (e) => {
+      if (e.animationName !== 'probeActive') return;
+      activeSeen[key]++;
+      const t = now();
+      const pressedHere = t - lastPress[key] < 1500;
+      const pressedInFrame = e.target.tagName === 'IFRAME' && t - lastPress.frame < 1500;
+      if (!pressedHere && !pressedInFrame) {
+        flag('P10-active-without-press', 'P', describe(e.target) + ' last press ' + Math.min(t - lastPress.main,
+          t - lastPress.frame) + 'ms ago');
+      }
+    }, true);
   }
-  ['mousemove', 'mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup', 'pointermove', 'wheel', 'contextmenu']
-    .forEach((t) => window.addEventListener(t, onPointerish, { capture: true, passive: true }));
 
-  let keysSinceFocus = 0;
-  window.addEventListener('keydown', (e) => {
-    const r = recordEvent(e);
-    if (e.isTrusted) { lastUserInput = r.t; keysSinceFocus++; }
-  }, { capture: true });
-  window.addEventListener('keyup', recordEvent, { capture: true });
+  instrument(window, 'main');
 
-  window.addEventListener('beforeinput', (e) => {
-    const r = recordEvent(e);
-    if (e.isTrusted && e.inputType === 'insertText' && e.data && e.data.length > 1) {
-      flag('A3-bulk-insert-text', 'A', describe(e.target) + ' len=' + e.data.length + ' keysSinceFocus=' + keysSinceFocus);
-    }
-  }, { capture: true });
-  window.addEventListener('input', recordEvent, { capture: true });
+  const frame = document.getElementById('cardframe');
+  const FIELD = 'width:100%;padding:9px 10px;border:1px solid #d9dee7;border-radius:7px;font:15px system-ui,sans-serif;' +
+    'box-sizing:border-box';
+  frame.srcdoc = '<!DOCTYPE html><html><head><style>body{margin:0;font:15px system-ui,sans-serif}' +
+    'label{display:block;font-size:13px;color:#5b6475;margin:10px 0 4px}.row{display:flex;gap:10px}.row>*{flex:1}' +
+    '@keyframes probeActive{from{opacity:1}to{opacity:1}}input:active{animation:probeActive 1ms}</style></head><body>' +
+    '<label for="cardnumber">Card number</label><input id="cardnumber" name="cardnumber" inputmode="numeric" ' +
+    'autocomplete="cc-number" style="' + FIELD + '"><div class="row"><div><label for="exp">Expiry (MM/YY)</label>' +
+    '<input id="exp" name="exp" autocomplete="cc-exp" style="' + FIELD + '"></div><div><label for="cvc">CVC</label>' +
+    '<input id="cvc" name="cvc" inputmode="numeric" autocomplete="cc-csc" style="' + FIELD + '"></div></div></body></html>';
+  let frameDoc = null;
+  frame.addEventListener('load', () => {
+    frameDoc = frame.contentDocument;
+    if (frameDoc) instrument(frame.contentWindow, 'frame');
+  });
+  const cardValue = (id) => (frameDoc && frameDoc.getElementById(id) ? frameDoc.getElementById(id).value : '');
 
-  window.addEventListener('change', (e) => {
-    recordEvent(e);
-    if (!e.isTrusted) flag('P6-untrusted-change', 'P', describe(e.target));
-  }, { capture: true });
-
-  ['focus', 'blur', 'focusin', 'focusout'].forEach((t) => window.addEventListener(t, (e) => {
-    const r = recordEvent(e);
-    if (t === 'focusin') keysSinceFocus = 0;
-    if (!e.isTrusted && e.target !== window) flag('P7-untrusted-focus-event', 'P', t + ' ' + describe(e.target));
-    if (t === 'focusin' && e.isTrusted && r.t - lastUserInput > 400) {
-      flag('A4-focus-without-input', 'A', describe(e.target) + ' gap=' + (r.t - lastUserInput) + 'ms');
-    }
-  }, { capture: true }));
-
-  window.addEventListener('scroll', (e) => {
-    const r = recordEvent(e);
-    if (r.t - lastUserInput > 600) flag('A5-scroll-without-input', 'A', describe(e.target) + ' y=' + Math.round(scrollY));
-  }, { capture: true, passive: true });
+  // A paused page (Emulation.setScriptExecutionDisabled during checkout capture) leaves a hole in a visible tab's timer.
+  let beat = performance.now();
+  setInterval(() => {
+    const p = performance.now();
+    const gap = p - beat;
+    beat = p;
+    if (gap > 1500 && document.visibilityState === 'visible') flag('A8-page-scripts-paused', 'A', Math.round(gap) + 'ms');
+  }, 100);
 
   // Poll for state that only shows up between events.
   setInterval(() => {
     const frameMark = document.documentElement.getAttribute('data-sand-secret-fill-frame');
     if (frameMark !== null) flag('P1-data-sand-attribute', 'P', 'html data-sand-secret-fill-frame=' + frameMark);
     const filled = document.querySelectorAll('[data-sand-secret-filled]').length +
-      closed.querySelectorAll('[data-sand-secret-filled]').length;
+      closed.querySelectorAll('[data-sand-secret-filled]').length +
+      (frameDoc ? frameDoc.querySelectorAll('[data-sand-secret-filled]').length : 0);
     if (filled > 0) flag('P1-secret-filled-present', 'P', filled + ' field(s) carry data-sand-secret-filled');
-    if (Object.prototype.hasOwnProperty.call(host, '__sandShadowRoot')) flag('P8-sand-shadow-root-main-world', 'P', 'host.__sandShadowRoot');
+    if (Object.prototype.hasOwnProperty.call(host, '__sandShadowRoot')) {
+      flag('P8-sand-shadow-root-main-world', 'P', 'host.__sandShadowRoot');
+    }
     for (const k of ['__sandRefs', '__sandRefState', '__sandOsInputSeen', '__sandSecretFillValues']) {
       if (k in window) flag('P9-sand-global-main-world', 'P', k);
     }
@@ -270,19 +331,29 @@
     const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
     renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '';
   } catch (err) { renderer = 'error'; }
-  const env = { ua: navigator.userAgent, platform: navigator.platform, renderer,
+  const heap = performance.memory ? performance.memory.jsHeapSizeLimit : null;
+  const env = { ua: navigator.userAgent, platform: navigator.platform, renderer, heap, dm: navigator.deviceMemory,
+    hc: navigator.hardwareConcurrency,
     screen: [screen.width, screen.height, screen.availWidth, screen.availHeight].join('x'),
     outerInner: [window.outerWidth - window.innerWidth, window.outerHeight - window.innerHeight].join(','),
     win: [window.screenX, window.screenY].join(','), dpr: devicePixelRatio, langs: navigator.languages.join('|') };
+  // Which Grok browser this looks like: the xAI Windows VM ("External browser") or the Linux sand box.
+  const route = [];
+  if (/Win/.test(env.platform) && /Microsoft Basic Render Driver/.test(renderer)) route.push('win-warp');
+  if (heap === 2161115136) route.push('heap2161115136');
+  if (heap === 2161115136 && env.dm >= 16) route.push('heap-vs-deviceMemory');
+  if (/Linux/.test(env.platform) && screen.width === 1920 && screen.height === 1200) route.push('linux-1920x1200');
+  if (/llvmpipe|SwiftShader/.test(renderer)) route.push('soft-gl');
+  env.route = route.join('+') || '-';
 
   document.getElementById('login').addEventListener('submit', (e) => {
     e.preventDefault();
     snapshotFields('login-submit');
-    document.getElementById('cardnumber').scrollIntoView({ block: 'center' });
+    document.getElementById('ccname').scrollIntoView({ block: 'center' });
   });
   document.getElementById('pay').addEventListener('click', () => {
     snapshotFields('pay');
-    const num = document.getElementById('cardnumber').value.replace(/\D/g, '');
+    const num = cardValue('cardnumber').replace(/\D/g, '');
     document.getElementById('last4').textContent = num.slice(-4) || '----';
     document.getElementById('confirm').showModal();
   });
@@ -297,7 +368,8 @@
 
   const fieldSnaps = [];
   function snapshotFields(stage) {
-    const all = [...document.querySelectorAll('input, select'), ...closed.querySelectorAll('input')];
+    const all = [...document.querySelectorAll('input, select'), ...closed.querySelectorAll('input'),
+      ...(frameDoc ? frameDoc.querySelectorAll('input') : [])];
     fieldSnaps.push({ stage, t: now(), fields: all.map((f) => ({ f: describe(f), filled: f.value !== '',
       attrs: f.getAttributeNames().filter((a) => SAND_ATTR.test(a)) })) });
     all.forEach((f) => f.getAttributeNames().forEach((a) => {
@@ -336,7 +408,7 @@
       }
       const counts = {};
       for (const e of events) counts[(e.trusted ? '' : 'untrusted:') + e.type] = (counts[(e.trusted ? '' : 'untrusted:') + e.type] || 0) + 1;
-      document.getElementById('dump').value = JSON.stringify({ v: 1, env, flags: list, counts, fieldSnaps,
+      document.getElementById('dump').value = JSON.stringify({ v: 2, env, flags: list, counts, fieldSnaps, activeSeen,
         mutations: mutations.slice(-60), events: events.slice(-80) });
     });
   }
@@ -353,13 +425,13 @@
   function profileText() {
     const tr = events.filter((e) => e.trusted);
     const of = (t) => tr.filter((e) => e.type === t);
-    const moves = of('pointermove');
+    const moves = of('pointermove').filter((m) => !m.doc);
     const downs = of('pointerdown');
     const ups = of('pointerup');
     const kd = of('keydown');
     const bi = of('beforeinput');
     const untrusted = events.filter((e) => !e.trusted).map((e) => e.type);
-    const approach = downs.slice(0, 10).map((d) => {
+    const approach = downs.filter((d) => !d.doc).slice(0, 10).map((d) => {
       const prior = moves.filter((m) => m.t <= d.t && d.t - m.t <= 1500);
       let path = 0;
       for (let i = 1; i < prior.length; i++) path += Math.hypot(prior[i].cx - prior[i - 1].cx, prior[i].cy - prior[i - 1].cy);
@@ -376,11 +448,12 @@
     for (let i = 1; i < kd.length; i++) if (kd[i].t - kd[i - 1].t < 2000) keyGaps.push(kd[i].t - kd[i - 1].t);
     const frac = moves.filter((m) => m.cx % 1 !== 0 || m.cy % 1 !== 0).length;
     const zeroMv = of('mousemove').filter((m) => m.mx === 0 && m.my === 0).length;
-    const offsets = tally(tr.filter((e) => e.sx !== undefined).slice(0, 400).map((e) => (e.sx - e.cx) + ',' + Math.round(e.sy - e.cy)));
+    const offsets = tally(tr.filter((e) => e.sx !== undefined && !e.doc).slice(0, 400)
+      .map((e) => (e.sx - e.cx) + ',' + Math.round(e.sy - e.cy)));
     return [
       'p1 counts mm=' + of('mousemove').length + ' pm=' + moves.length + ' pd=' + downs.length + ' click=' + of('click').length +
         ' kd=' + kd.length + ' bi=' + bi.length + ' wheel=' + of('wheel').length + ' scroll=' + of('scroll').length +
-        ' focusin=' + of('focusin').length,
+        ' focusin=' + of('focusin').length + ' frameEv=' + events.filter((e) => e.doc).length,
       'p2 press pressure=' + tally(downs.map((d) => d.pr)) + ' wh=' + tally(downs.map((d) => d.w + 'x' + d.h)) +
         ' pt=' + tally(downs.map((d) => d.pt)) + ' detail=' + tally(of('click').map((c) => c.det)),
       'p3 approach moves/path/lastgap ' + (approach.join(' ') || '-'),
@@ -391,13 +464,14 @@
         Math.max(0, ...bi.map((b) => b.dl || 0)) + ' keyGapMed=' + median(keyGaps) + 'ms min=' +
         (keyGaps.length ? Math.min(...keyGaps) : '-') + ' inputTypes=' + tally(bi.map((b) => b.it)),
       'p7 offsets screen-client ' + offsets,
-      'p8 untrusted ' + tally(untrusted),
+      'p8 untrusted ' + tally(untrusted) + ' active main=' + activeSeen.main + ' frame=' + activeSeen.frame,
       'p9 env ' + env.renderer.slice(0, 60) + ' scr=' + env.screen + ' oi=' + env.outerInner + ' win=' + env.win +
         ' dpr=' + env.dpr,
+      'p10 route ' + env.route + ' heap=' + env.heap + ' dm=' + env.dm + ' hc=' + env.hc + ' ' + env.platform,
     ].join('\n');
   }
   setInterval(() => { document.getElementById('profile').textContent = profileText(); }, 1000);
-  window.__probeExport = () => ({ env, flags: [...flags.values()], events, mutations, fieldSnaps });
+  window.__probeExport = () => ({ env, flags: [...flags.values()], events, mutations, fieldSnaps, activeSeen });
   render();
 })();
 </script>
