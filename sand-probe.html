@@ -26,6 +26,7 @@
   #outcome .grok { color:var(--bad); }
   #outcome .clean { color:var(--ok); }
   #flags { margin:8px 0 0; padding-left:18px; font-family:ui-monospace, Consolas, monospace; font-size:12.5px; }
+  #profile { font:13px/1.5 ui-monospace, Consolas, monospace; white-space:pre-wrap; margin:6px 0 0; }
   #dump { width:100%; height:160px; font:12px ui-monospace, Consolas, monospace; margin-top:8px; }
   dialog { border:1px solid var(--line); border-radius:10px; padding:18px; max-width:420px; }
   .task { background:#eef3ff; border:1px solid #c9d7ff; border-radius:8px; padding:10px 12px; font-size:14px; }
@@ -88,6 +89,8 @@
     <h2>Result</h2>
     <div class="big" id="big">Waiting for activity&hellip;</div>
     <ul id="flags"></ul>
+    <h2 style="margin-top:14px">Profile</h2>
+    <pre id="profile"></pre>
     <textarea id="dump" readonly></textarea>
   </section>
 </main>
@@ -337,6 +340,63 @@
         mutations: mutations.slice(-60), events: events.slice(-80) });
     });
   }
+  const median = (a) => {
+    if (a.length === 0) return '-';
+    const s = [...a].sort((x, y) => x - y);
+    return Math.round(s[Math.floor(s.length / 2)]);
+  };
+  const tally = (a) => {
+    const m = {};
+    for (const v of a) m[v] = (m[v] || 0) + 1;
+    return Object.entries(m).map(([k, n]) => k + ':' + n).join(' ') || '-';
+  };
+  function profileText() {
+    const tr = events.filter((e) => e.trusted);
+    const of = (t) => tr.filter((e) => e.type === t);
+    const moves = of('pointermove');
+    const downs = of('pointerdown');
+    const ups = of('pointerup');
+    const kd = of('keydown');
+    const bi = of('beforeinput');
+    const untrusted = events.filter((e) => !e.trusted).map((e) => e.type);
+    const approach = downs.slice(0, 10).map((d) => {
+      const prior = moves.filter((m) => m.t <= d.t && d.t - m.t <= 1500);
+      let path = 0;
+      for (let i = 1; i < prior.length; i++) path += Math.hypot(prior[i].cx - prior[i - 1].cx, prior[i].cy - prior[i - 1].cy);
+      const last = prior[prior.length - 1];
+      return prior.length + '/' + Math.round(path) + 'px/' + (last ? d.t - last.t : -1) + 'ms';
+    });
+    const holds = downs.map((d) => {
+      const u = ups.find((x) => x.t >= d.t);
+      return u ? u.t - d.t : null;
+    }).filter((x) => x !== null);
+    const gaps = [];
+    for (let i = 1; i < moves.length; i++) gaps.push(moves[i].t - moves[i - 1].t);
+    const keyGaps = [];
+    for (let i = 1; i < kd.length; i++) if (kd[i].t - kd[i - 1].t < 2000) keyGaps.push(kd[i].t - kd[i - 1].t);
+    const frac = moves.filter((m) => m.cx % 1 !== 0 || m.cy % 1 !== 0).length;
+    const zeroMv = of('mousemove').filter((m) => m.mx === 0 && m.my === 0).length;
+    const offsets = tally(tr.filter((e) => e.sx !== undefined).slice(0, 400).map((e) => (e.sx - e.cx) + ',' + Math.round(e.sy - e.cy)));
+    return [
+      'p1 counts mm=' + of('mousemove').length + ' pm=' + moves.length + ' pd=' + downs.length + ' click=' + of('click').length +
+        ' kd=' + kd.length + ' bi=' + bi.length + ' wheel=' + of('wheel').length + ' scroll=' + of('scroll').length +
+        ' focusin=' + of('focusin').length,
+      'p2 press pressure=' + tally(downs.map((d) => d.pr)) + ' wh=' + tally(downs.map((d) => d.w + 'x' + d.h)) +
+        ' pt=' + tally(downs.map((d) => d.pt)) + ' detail=' + tally(of('click').map((c) => c.det)),
+      'p3 approach moves/path/lastgap ' + (approach.join(' ') || '-'),
+      'p4 moves gapMed=' + median(gaps) + 'ms fractional=' + frac + '/' + moves.length + ' zeroMovement=' + zeroMv + '/' +
+        of('mousemove').length,
+      'p5 hold med=' + median(holds) + 'ms list=' + holds.slice(0, 8).join(','),
+      'p6 keys kd=' + kd.length + ' insertText=' + bi.filter((b) => b.it === 'insertText').length + ' maxInsert=' +
+        Math.max(0, ...bi.map((b) => b.dl || 0)) + ' keyGapMed=' + median(keyGaps) + 'ms min=' +
+        (keyGaps.length ? Math.min(...keyGaps) : '-') + ' inputTypes=' + tally(bi.map((b) => b.it)),
+      'p7 offsets screen-client ' + offsets,
+      'p8 untrusted ' + tally(untrusted),
+      'p9 env ' + env.renderer.slice(0, 60) + ' scr=' + env.screen + ' oi=' + env.outerInner + ' win=' + env.win +
+        ' dpr=' + env.dpr,
+    ].join('\n');
+  }
+  setInterval(() => { document.getElementById('profile').textContent = profileText(); }, 1000);
   window.__probeExport = () => ({ env, flags: [...flags.values()], events, mutations, fieldSnaps });
   render();
 })();
