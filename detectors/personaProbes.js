@@ -1,3 +1,4 @@
+import { collectFlags } from './flagProbes.js';
 import { domCensus, navigationFacts, schemePolicy, headerRewrite, extensionResources } from './operatorProbes.js';
 // Persona witnesses (record key `cross`): the same facts through realms and subsystems a device persona may miss.
 const _wait = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r('t'), ms))]);
@@ -755,13 +756,14 @@ async function authoredCensus() {
 }
 
 export async function collectCore() {
-    const out = { rv: 5, core: 1, ms: {} };
+    const out = { rv: 6, core: 1, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'nav2', navigationFacts, 300);
     await step(out, 'dom', authoredCensus, 1000);
     await step(out, 'policy', schemePolicy, 5000);
     await step(out, 'hrw', headerRewrite, 4500);
     await step(out, 'ext', extensionResources, 2500);
+    await step(out, 'flags', collectFlags, 30000);
     await step(out, 'integ', integrity, 500);
     await step(out, 'wsrc', webauthnSource, 500);
     await step(out, 'sweep', sweep, 3000);
@@ -784,13 +786,14 @@ async function step(out, key, f, ms) {
 }
 
 export async function collectPersona() {
-    const out = { rv: 5, ms: {} };
+    const out = { rv: 6, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'nav2', navigationFacts, 300);
     await step(out, 'dom', authoredCensus, 1000);
     await step(out, 'policy', schemePolicy, 5000);
     await step(out, 'hrw', headerRewrite, 4500);
     await step(out, 'ext', extensionResources, 2500);
+    await step(out, 'flags', collectFlags, 30000);
     await step(out, 'ifr', async () => {
         const f = document.createElement('iframe');
         f.style.display = 'none';
