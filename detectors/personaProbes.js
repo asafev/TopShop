@@ -762,7 +762,7 @@ async function authoredCensus(domCensus) {
 export async function collectCore() {
     const { collectFlags, domCensus, navigationFacts, schemePolicy, headerRewrite, extensionResources, MARKERS }
         = await siblings();
-    const out = { rv: 11, core: 1, ms: {} };
+    const out = { rv: 12, core: 1, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'nav2', navigationFacts, 300);
     await step(out, 'dom', () => authoredCensus(domCensus), 1000);
@@ -795,7 +795,7 @@ async function step(out, key, f, ms) {
 export async function collectPersona() {
     const { collectFlags, domCensus, navigationFacts, schemePolicy, headerRewrite, extensionResources, MARKERS }
         = await siblings();
-    const out = { rv: 11, ms: {} };
+    const out = { rv: 12, ms: {} };
     await step(out, 'main', () => navRealm(window), 1500);
     await step(out, 'nav2', navigationFacts, 300);
     await step(out, 'dom', () => authoredCensus(domCensus), 1000);

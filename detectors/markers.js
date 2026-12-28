@@ -170,6 +170,101 @@ function bornStamps() {
     return { cookieH: age(ck), localH: age(ls), split: !!ck && !ls };
 }
 
+const DEPTH_SRC = `(() => {
+    let n = 0;
+    const f = () => { n++; f(); };
+    try { f(); } catch (e) { return n; }
+    return -1;
+})()`;
+const DEPTH3_SRC = `(() => {
+    let n = 0;
+    function f(a, b, c) { n++; return f(a + 1, b, c) + 1; }
+    try { f(0, 1, 2); } catch (e) { return n; }
+    return -1;
+})()`;
+
+// A fresh realm entered from a timer gives an exact depth, fixed by the build and --stack-size, not by RAM.
+function freshDepth(src) {
+    return new Promise(r => setTimeout(() => {
+        const f = document.createElement('iframe');
+        f.style.display = 'none';
+        document.body.appendChild(f);
+        try { r(new f.contentWindow.Function('return ' + src)()); } catch (e) { r('x:' + e.name); }
+        f.remove();
+    }, 0));
+}
+
+async function stackDepth() {
+    const arrow = [await freshDepth(DEPTH_SRC), await freshDepth(DEPTH_SRC)];
+    const args3 = await freshDepth(DEPTH3_SRC);
+    let worker = '-';
+    try {
+        const u = URL.createObjectURL(new Blob(['postMessage(' + DEPTH_SRC + ')'], { type: 'text/javascript' }));
+        const w = new Worker(u);
+        worker = await wait(new Promise(r => { w.onmessage = e => r(e.data); w.onerror = () => r('err'); }), 3000);
+        w.terminate();
+        URL.revokeObjectURL(u);
+    } catch (e) { worker = 'x:' + e.name; }
+    return { arrow, args3, worker, limit: Error.stackTraceLimit };
+}
+
+// The offer lists what the build can code and the host candidates show the box's interfaces; no STUN, no prompt.
+async function sdpOffer() {
+    if (!window.RTCPeerConnection) return '-';
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    try {
+        pc.addTransceiver('audio', { direction: 'recvonly' });
+        pc.addTransceiver('video', { direction: 'recvonly' });
+        const cands = [];
+        pc.onicecandidate = e => { if (e.candidate) cands.push(e.candidate.candidate); };
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        const done = new Promise(r => {
+            pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && r();
+        });
+        await wait(done, 2500);
+        const lines = offer.sdp.split('\r\n');
+        const sections = offer.sdp.split('\r\nm=').slice(1);
+        const names = (sec) => [...new Set(sec.split('\r\n').filter(l => l.startsWith('a=rtpmap:'))
+            .map(l => l.split(' ')[1].split('/')[0]))];
+        const codecs = lines.filter(l => l.startsWith('a=rtpmap:')).map(l => l.split(' ')[1].split('/')[0]);
+        const video = names(sections.find(x => x.startsWith('video')) || '');
+        const audio = names(sections.find(x => x.startsWith('audio')) || '');
+        const h264 = lines.filter(l => /profile-level-id=/.test(l)).map(l => l.match(/profile-level-id=(\w+)/)[1]);
+        const kinds = cands.map(c => {
+            const a = c.split(' ');
+            const ip = a[4] || '';
+            return (a[2] || '?')[0] + (ip.endsWith('.local') ? 'm' : ip.includes(':') ? '6' : '4') + (a[7] || '?')[0];
+        });
+        return { n: codecs.length, video: video.join(','), audio: audio.join(','),
+            h264: [...new Set(h264)].join(','), ext: lines.filter(l => l.startsWith('a=extmap:')).length,
+            cand: kinds.join(' '),
+            hash: fnv(codecs.join('|') + '#' + h264.join('|')) };
+    } catch (e) { return 'x:' + e.name; } finally { pc.close(); }
+}
+
+async function clientHints() {
+    const d = navigator.userAgentData;
+    if (!d) return '-';
+    let v = {};
+    try {
+        v = await d.getHighEntropyValues(['fullVersionList', 'model', 'wow64', 'formFactors', 'architecture',
+            'bitness', 'platformVersion']);
+    } catch (e) { return 'x:' + e.name; }
+    const major = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1];
+    const brands = d.brands.map(b => b.brand + '/' + b.version).join(',');
+    const full = (v.fullVersionList || []).map(b => b.brand + '/' + b.version).join(',');
+    const chMajor = ((v.fullVersionList || []).find(b => /Chrome|Chromium/.test(b.brand)) || {}).version;
+    return { brands, full, arch: v.architecture + v.bitness, wow64: v.wow64, ff: (v.formFactors || []).join('+'),
+        model: v.model, pv: v.platformVersion, uaMismatch: !!(major && chMajor && chMajor.split('.')[0] !== major) };
+}
+
+function fnv(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return h.toString(16);
+}
+
 export const MARKERS = [
     { key: 'realms', ms: 15000, run: realms },
     { key: 'memt', ms: 1500, run: memoryTruth },
@@ -177,4 +272,7 @@ export const MARKERS = [
     { key: 'gpum', ms: 5000, run: gpuMedia },
     { key: 'vmt', ms: 1500, run: vmTruth },
     { key: 'born', ms: 500, run: bornStamps },
+    { key: 'stk', ms: 6000, run: stackDepth },
+    { key: 'sdp', ms: 4000, run: sdpOffer },
+    { key: 'uach', ms: 1500, run: clientHints },
 ];
