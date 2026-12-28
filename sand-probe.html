@@ -194,6 +194,9 @@
   const lastPress = { main: -1e9, frame: -1e9 };
   const activeSeen = { main: 0, frame: 0 };
   let keysSinceFocus = 0;
+  const pastes = [];
+  const pasteKey = { t: -1e9, mods: '' };
+  let lastMenu = -1e9;
 
   function recordEvent(e, key) {
     const r = { t: now(), type: e.type, trusted: e.isTrusted, target: describe(e.target) };
@@ -264,6 +267,27 @@
       }
     }, { capture: true });
     win.addEventListener('input', (e) => recordEvent(e, key), { capture: true });
+
+    // A person pastes with Ctrl/Cmd+V, Shift+Insert or a context menu; record what led up to each paste.
+    win.addEventListener('paste', (e) => {
+      const t = now();
+      const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+      const p = { t, doc: key, target: describe(e.target), trusted: e.isTrusted, len: text.length,
+        kind: /^\d+$/.test(text) ? 'digits' : /@/.test(text) ? 'email-like' : 'text',
+        types: e.clipboardData ? [...e.clipboardData.types].join('|') : '',
+        sinceKeyV: t - pasteKey.t, sinceMenu: t - lastMenu, mods: pasteKey.mods };
+      if (pastes.length < 20) pastes.push(p);
+      if (e.isTrusted && t - pasteKey.t > 1000 && t - lastMenu > 10000) {
+        flag('A11-paste-without-gesture', 'A', p.target + ' len=' + p.len + ' ' + p.kind);
+      }
+    }, { capture: true });
+    win.addEventListener('contextmenu', () => { lastMenu = now(); }, { capture: true });
+    win.addEventListener('keydown', (e) => {
+      if (((e.ctrlKey || e.metaKey) && e.code === 'KeyV') || (e.shiftKey && e.code === 'Insert')) {
+        pasteKey.t = now();
+        pasteKey.mods = (e.ctrlKey ? 'C' : '') + (e.metaKey ? 'M' : '') + (e.shiftKey ? 'S' : '') + ':' + e.code;
+      }
+    }, { capture: true });
 
     win.addEventListener('change', (e) => {
       recordEvent(e, key);
@@ -427,7 +451,7 @@
       const counts = {};
       for (const e of events) counts[(e.trusted ? '' : 'untrusted:') + e.type] = (counts[(e.trusted ? '' : 'untrusted:') + e.type] || 0) + 1;
       document.getElementById('dump').value = JSON.stringify({ v: 2, env, flags: list, counts, fieldSnaps, activeSeen,
-        inputState, pageState, mutations: mutations.slice(-60), events: events.slice(-80) });
+        inputState, pageState, pastes, mutations: mutations.slice(-60), events: events.slice(-80) });
     });
   }
   const median = (a) => {
@@ -482,6 +506,9 @@
       'p6 keys kd=' + kd.length + ' insertText=' + bi.filter((b) => b.it === 'insertText').length + ' maxInsert=' +
         Math.max(0, ...bi.map((b) => b.dl || 0)) + ' keyGapMed=' + median(keyGaps) + 'ms min=' +
         (keyGaps.length ? Math.min(...keyGaps) : '-') + ' inputTypes=' + tally(bi.map((b) => b.it)),
+      'p12 paste ' + (pastes.map((x) => x.target + '/' + x.kind + x.len + '/' + x.types + '/keyV' +
+        (x.sinceKeyV > 1e8 ? '-' : x.sinceKeyV + 'ms') + '/' + (x.mods || '-') + '/menu' +
+        (x.sinceMenu > 1e8 ? '-' : x.sinceMenu + 'ms')).join(' ') || '-'),
       'p7 offsets screen-client ' + offsets,
       'p8 untrusted ' + tally(untrusted) + ' active main=' + activeSeen.main + ' frame=' + activeSeen.frame,
       'p9 env ' + env.renderer.slice(0, 60) + ' scr=' + env.screen + ' oi=' + env.outerInner + ' win=' + env.win +
@@ -492,7 +519,7 @@
     ].join('\n');
   }
   setInterval(() => { document.getElementById('profile').textContent = profileText(); }, 1000);
-  window.__probeExport = () => ({ env, flags: [...flags.values()], events, mutations, fieldSnaps, activeSeen });
+  window.__probeExport = () => ({ env, flags: [...flags.values()], events, mutations, fieldSnaps, activeSeen, pastes });
   render();
 })();
 </script>
