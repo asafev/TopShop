@@ -293,18 +293,17 @@ function osFonts() {
     return { n: has.length, missing: list.filter(f => !has.includes(f)).join('|'), hash: fnv(has.join('|')) };
 }
 
-// Commits real memory, so a container or job cap shows even when deviceMemory and the core count are rewritten.
+// Holds 3.5 GB blocks until a commit fails: RAM plus page file, which no persona layer rewrites.
 function commitCeiling() {
-    const out = [];
-    for (const gb of [1, 2, 3, 3.5]) {
-        let m = null;
-        try {
-            m = new WebAssembly.Memory({ initial: gb * 16384 });
-            out.push(gb + ':' + (m.buffer.byteLength >= gb * 1073741824 ? 'ok' : 'short'));
-        } catch (e) { out.push(gb + ':' + e.name); break; } finally { m = null; }
-    }
+    const held = [];
+    let err = 'none';
+    try {
+        while (held.length < 4) held.push(new WebAssembly.Memory({ initial: 57344 }));
+    } catch (e) { err = e.name; }
+    const gb = held.length * 3.5;
+    held.length = 0;
     const dm = navigator.deviceMemory;
-    return { steps: out.join(' '), dm, contradiction: dm >= 16 && !out.some(x => x.startsWith('3:ok')) };
+    return { gb, err, dm, contradiction: dm >= 16 && gb < 10.5 };
 }
 
 function fnv(str) {
