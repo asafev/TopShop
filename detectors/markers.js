@@ -293,6 +293,20 @@ function osFonts() {
     return { n: has.length, missing: list.filter(f => !has.includes(f)).join('|'), hash: fnv(has.join('|')) };
 }
 
+// Commits real memory, so a container or job cap shows even when deviceMemory and the core count are rewritten.
+function commitCeiling() {
+    const out = [];
+    for (const gb of [1, 2, 3, 3.5]) {
+        let m = null;
+        try {
+            m = new WebAssembly.Memory({ initial: gb * 16384 });
+            out.push(gb + ':' + (m.buffer.byteLength >= gb * 1073741824 ? 'ok' : 'short'));
+        } catch (e) { out.push(gb + ':' + e.name); break; } finally { m = null; }
+    }
+    const dm = navigator.deviceMemory;
+    return { steps: out.join(' '), dm, contradiction: dm >= 16 && !out.some(x => x.startsWith('3:ok')) };
+}
+
 function fnv(str) {
     let h = 0x811c9dc5;
     for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
@@ -311,4 +325,5 @@ export const MARKERS = [
     { key: 'uach', ms: 1500, run: clientHints },
     { key: 'glb', ms: 1500, run: glBackend },
     { key: 'osf', ms: 1500, run: osFonts },
+    { key: 'memc', ms: 4000, run: commitCeiling },
 ];
