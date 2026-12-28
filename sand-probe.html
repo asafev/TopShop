@@ -141,16 +141,16 @@
     if (oldValue && CAPTURE_IMPORTANT.test(oldValue) && !/!important/.test(st.cssText)) {
       flag('P5-style-restored-after-important', 'P', describe(el) + ' was:' + oldValue.slice(0, 120));
     }
-    // Playwright's screenshotter hides the caret on every input, textarea and contenteditable, then restores it.
+    // A common automation screenshotter hides the caret on every input, textarea and contenteditable, then restores it.
     if (st.getPropertyValue('caret-color') === 'transparent' && st.getPropertyPriority('caret-color') === 'important') {
-      flag('A6-playwright-screenshot-caret', 'A', describe(el));
+      flag('A6-screenshot-caret-hide', 'A', describe(el));
     }
   }
 
   function checkAdded(node) {
     if (!isEl(node)) return;
     if (node.tagName === 'STYLE' && node.textContent === 'body {}') {
-      flag('A7-playwright-sync-animations-style', 'A', 'style "body {}" in ' + describe(node.parentNode));
+      flag('A7-sync-animations-style', 'A', 'style "body {}" in ' + describe(node.parentNode));
     }
     const s = node.style;
     if (s && s.zIndex === '2147483647' && s.pointerEvents === 'none' && s.position === 'fixed' &&
