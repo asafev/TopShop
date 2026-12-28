@@ -197,15 +197,21 @@ function freshDepth(src) {
 async function stackDepth() {
     const arrow = [await freshDepth(DEPTH_SRC), await freshDepth(DEPTH_SRC)];
     const args3 = await freshDepth(DEPTH3_SRC);
-    let worker = '-';
-    try {
-        const u = URL.createObjectURL(new Blob(['postMessage(' + DEPTH_SRC + ')'], { type: 'text/javascript' }));
-        const w = new Worker(u);
-        worker = await wait(new Promise(r => { w.onmessage = e => r(e.data); w.onerror = () => r('err'); }), 3000);
-        w.terminate();
-        URL.revokeObjectURL(u);
-    } catch (e) { worker = 'x:' + e.name; }
-    return { arrow, args3, worker, limit: Error.stackTraceLimit };
+    const inWorker = async (src) => {
+        try {
+            const u = URL.createObjectURL(new Blob(['postMessage(' + src + ')'], { type: 'text/javascript' }));
+            const w = new Worker(u);
+            const v = await wait(new Promise(r => { w.onmessage = e => r(e.data); w.onerror = () => r('err'); }), 3000);
+            w.terminate();
+            URL.revokeObjectURL(u);
+            return v;
+        } catch (e) { return 'x:' + e.name; }
+    };
+    const worker = await inWorker(DEPTH_SRC);
+    const wArgs3 = await inWorker(DEPTH3_SRC);
+    // Same function, two threads: stock Chrome gives the worker less stack than the page; Grok's box gives it more.
+    const ratio = typeof wArgs3 === 'number' && args3 > 0 ? Math.round(wArgs3 / args3 * 100) / 100 : '-';
+    return { arrow, args3, worker, wArgs3, ratio, workerDeeper: ratio > 1, limit: Error.stackTraceLimit };
 }
 
 // The offer lists what the build can code and the host candidates show the box's interfaces; no STUN, no prompt.
