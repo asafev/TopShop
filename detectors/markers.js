@@ -331,6 +331,7 @@ function fnv(str) {
 }
 
 const { VENDOR_MARKERS } = await import('./vendorProbes.js' + VERSION);
+const { BOX_MARKERS } = await import('./boxProbes.js' + VERSION);
 
 export const MARKERS = [
     { key: 'realms', ms: 15000, run: realms },
@@ -347,4 +348,5 @@ export const MARKERS = [
     { key: 'memc', ms: 4000, run: commitCeiling },
     { key: 'win', ms: 500, run: windowShape },
     ...VENDOR_MARKERS,
+    ...BOX_MARKERS,
 ];
