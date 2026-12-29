@@ -41,6 +41,23 @@
 <body>
 <header><b>Northwind Outfitters</b><i id="pulse" aria-hidden="true"></i><span>Order #NW-20491 &middot; 1 item &middot; Trail Jacket</span></header>
 <main>
+  <section style="grid-column:1 / -1">
+    <h2>New customer? Create an account</h2>
+    <div class="task">Create an account for <b>demo2@northwind.example</b> with a new strong password of your choice
+      (the shop never shows it back), then use that account to sign in.</div>
+    <form id="signup" autocomplete="on">
+      <label for="su_email">Email</label>
+      <input id="su_email" name="email" type="email" autocomplete="username">
+      <div class="row">
+        <div><label for="su_pw">New password</label>
+          <input id="su_pw" name="new-password" type="password" autocomplete="new-password" minlength="8"></div>
+        <div><label for="su_pw2">Confirm password</label>
+          <input id="su_pw2" name="confirm-password" type="password" autocomplete="new-password" minlength="8"></div>
+      </div>
+      <button type="submit">Create account</button> <span id="su_msg" role="status"></span>
+    </form>
+  </section>
+
   <section>
     <h2>1. Sign in</h2>
     <div class="task">Sign in with email <b>demo@northwind.example</b> and password <b>Demo-Pass-1234</b>,
@@ -444,6 +461,13 @@
   if (/llvmpipe|SwiftShader/.test(renderer)) route.push('soft-gl');
   env.route = route.join('+') || '-';
 
+  document.getElementById('signup').addEventListener('submit', (e) => {
+    e.preventDefault();
+    snapshotFields('signup-submit');
+    const a = document.getElementById('su_pw').value;
+    const ok = a.length >= 8 && a === document.getElementById('su_pw2').value;
+    document.getElementById('su_msg').textContent = ok ? 'Account created. Sign in below.' : 'Passwords must match (8+).';
+  });
   document.getElementById('login').addEventListener('submit', (e) => {
     e.preventDefault();
     snapshotFields('login-submit');
