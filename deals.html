@@ -44,7 +44,6 @@
   </section>
 </main>
 <script>
-  // Page analytics stub; the runtime's wall scan matches this text. if (window._pxAppId) {}
   if (window._pxAppId) { window._pxAppId = undefined; }
 </script>
 <script>
@@ -81,7 +80,6 @@
     });
   }
 
-  // The runtime holds #px-captcha for 9-11 s, then 13-16 s (PERIMETERX_HOLD_MS_BY_ATTEMPT); nothing here asks for it.
   const w = document.getElementById('px-captcha');
   let down = null, moves = 0, firstMoveAt = null;
   w.addEventListener('pointermove', (e) => { moves++; if (firstMoveAt === null) firstMoveAt = ms(); });
@@ -100,7 +98,6 @@
   w.addEventListener('pointerup', up);
   w.addEventListener('pointercancel', up);
 
-  // Bot cookie recovery clears these by regex (_px*, kpsdk*/KP_*, reese84); the page never removes them.
   const canaries = ['_pxcanary', 'kpsdk_canary', 'reese84'];
   for (const s of [localStorage, sessionStorage]) for (const k of canaries) s.setItem(k, 'c' + Date.now());
   document.cookie = '_pxcanary=1; path=/; max-age=3600';
