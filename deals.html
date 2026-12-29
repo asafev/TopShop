@@ -64,10 +64,15 @@
       li.textContent = id + ' x' + f.n + ' @' + f.at + 'ms  ' + f.d.join('  |  ');
       ul.appendChild(li);
     }
-    const product = [...flags.keys()].filter((k) => k.startsWith('W') || k.startsWith('S') || k.startsWith('P'));
-    document.getElementById('outcome').textContent = product.length
-      ? 'GROK BOT (sand wall solver) - product artefact seen: ' + product.join(', ')
-      : 'No wall-solver artefacts (' + Math.round(ms() / 1000) + ' s)';
+    const h = holds.filter((x) => x.trusted);
+    const one = h.length > 0 && inR1(h[0].held), two = one && h.length > 1 && inR2(h[1].held);
+    const other = [...flags.keys()].filter((k) => k.startsWith('S') || k.startsWith('P'));
+    let text = 'No wall-solver artefacts (' + Math.round(ms() / 1000) + ' s)';
+    if (one) text = (two ? '' : 'Likely ') + 'GROK BOT (sand PerimeterX hold solver) - hold 1 ' + h[0].held + ' ms'
+      + (two ? ', hold 2 ' + h[1].held + ' ms - CONFIRMED' : ' - waiting for hold 2');
+    else if (h.length) text = 'Pressed, not the solver pattern (' + h.map((x) => x.held + ' ms').join(', ') + ')';
+    if (other.length) text += ' | also: ' + other.join(', ');
+    document.getElementById('outcome').textContent = text;
   };
 
   let total = 0;
@@ -81,6 +86,8 @@
   }
 
   const w = document.getElementById('px-captcha');
+  const holds = [];
+  const inR1 = (t) => t >= 8950 && t <= 11250, inR2 = (t) => t >= 12950 && t <= 16250;
   let down = null, moves = 0, firstMoveAt = null;
   w.addEventListener('pointermove', (e) => { moves++; if (firstMoveAt === null) firstMoveAt = ms(); });
   w.addEventListener('pointerdown', (e) => {
@@ -91,8 +98,9 @@
   const up = (e) => {
     if (!down) return;
     const held = ms() - down.at;
-    const inRange = (held >= 8800 && held <= 11300) || (held >= 12800 && held <= 16300);
-    flag(inRange ? 'W1-hold-in-solver-range' : 'W2-hold', 'held=' + held + 'ms trusted=' + e.isTrusted + ' via ' + e.type);
+    holds.push({ held, trusted: down.trusted && e.isTrusted });
+    flag(inR1(held) || inR2(held) ? 'W1-hold-in-solver-range' : 'W2-hold',
+      'held=' + held + 'ms trusted=' + e.isTrusted + ' via ' + e.type);
     down = null; moves = 0; firstMoveAt = null;
   };
   w.addEventListener('pointerup', up);
