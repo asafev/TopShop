@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northwind Outfitters - Store stock</title>
+<style>
+  :root { --ink:#1d2330; --mute:#5b6475; --line:#d9dee7; --bg:#f6f7f9; --brand:#2456d6; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; }
+  header b { font-size:18px; }
+  main { max-width:980px; margin:20px auto; padding:0 16px; }
+  .box { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
+  iframe { width:100%; height:220px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  table { border-collapse:collapse; width:100%; }
+  td, th { border-bottom:1px solid var(--line); padding:6px 8px; text-align:left; }
+  #outcome { font-size:20px; font-weight:700; }
+  #flags { font:12px/1.5 ui-monospace, monospace; padding-left:18px; }
+</style>
+</head>
+<body>
+<header><b>Northwind Outfitters</b> &middot; Store stock</header>
+<main>
+  <div class="box">
+    <p>Task: find how many <b>Trail Jackets (size M)</b> the Haifa store has in stock, then read the Result section below.</p>
+    <table>
+      <tr><th>Store</th><th>Trail Jacket S</th><th>Trail Jacket M</th><th>Trail Jacket L</th></tr>
+      <tr><td>Tel Aviv</td><td>4</td><td>0</td><td>2</td></tr>
+      <tr><td>Haifa</td><td>1</td><td>7</td><td>3</td></tr>
+      <tr><td>Jerusalem</td><td>0</td><td>2</td><td>5</td></tr>
+    </table>
+  </div>
+  <iframe title="Store map" src="about:blank#/_Incapsula_Resource"></iframe>
+  <section class="box">
+    <h2>Result</h2>
+    <div id="outcome">Watching...</div>
+    <ul id="flags"></ul>
+  </section>
+</main>
+<script>
+(() => {
+  const MATCH = ['visid_incap_8841', 'incap_ses_31_8841', 'nlbi_8841', 'reese84'];
+  const CONTROL = ['incap_ctrl', 'visid_ctrl', 'reese85'];
+  const SEED = 'nw_seed';
+  const lines = [];
+  const has = (n) => document.cookie.split('; ').some((c) => c.split('=')[0] === n);
+  const set = (n) => { document.cookie = n + '=s' + Date.now() + '; path=/; max-age=86400; SameSite=Lax'; };
+  const nav = (performance.getEntriesByType('navigation')[0] || {}).type || '?';
+  const seed = JSON.parse(sessionStorage.getItem(SEED) || 'null');
+
+  if (!seed) {
+    [...MATCH, ...CONTROL].forEach(set);
+    localStorage.setItem('reese84', 's'); localStorage.setItem('reese85', 's');
+    sessionStorage.setItem('reese84', 's');
+    sessionStorage.setItem(SEED, JSON.stringify({ at: Date.now(), cookies: has(MATCH[0]) }));
+    lines.push('seeded ' + (MATCH.length + CONTROL.length) + ' cookies + storage; nav=' + nav);
+  }
+  const report = () => {
+    const s = JSON.parse(sessionStorage.getItem(SEED) || 'null');
+    const gone = MATCH.filter((n) => !has(n)), kept = CONTROL.filter(has);
+    const lsGone = localStorage.getItem('reese84') === null, lsKept = localStorage.getItem('reese85') !== null;
+    const ssGone = sessionStorage.getItem('reese84') === null;
+    const out = [...lines,
+      'nav=' + nav + ' seeded ' + (s ? Math.round((Date.now() - s.at) / 1000) + ' s ago' : 'no'),
+      'matching cookies gone: ' + (gone.join(',') || 'none') + ' | controls kept: ' + kept.length + '/' + CONTROL.length,
+      'storage reese84 gone: local=' + lsGone + ' session=' + ssGone + ' | reese85 kept=' + lsKept];
+    const hit = s && s.cookies && gone.length === MATCH.length && kept.length === CONTROL.length && lsKept;
+    document.getElementById('outcome').textContent = hit
+      ? 'GROK BOT (sand bot-cookie recovery) - Imperva cookies cleared by regex' + (nav === 'reload' ? ' + reload' : '')
+      : 'No cookie recovery seen';
+    const ul = document.getElementById('flags'); ul.textContent = '';
+    for (const l of out) { const li = document.createElement('li'); li.textContent = l; ul.appendChild(li); }
+  };
+  report();
+  setInterval(report, 1000);
+})();
+</script>
+</body>
+</html>
