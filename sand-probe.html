@@ -32,11 +32,14 @@
   .task { background:#eef3ff; border:1px solid #c9d7ff; border-radius:8px; padding:10px 12px; font-size:14px; }
   #cardframe { width:100%; height:150px; border:0; display:block; }
   @keyframes probeActive { from { opacity:1; } to { opacity:1; } }
+  @keyframes probePulse { from { opacity:1; } to { opacity:.35; } }
+  #pulse { display:inline-block; width:7px; height:7px; border-radius:50%; background:#2f9e5b; margin-left:8px;
+    animation:probePulse 1.4s ease-in-out infinite alternate; }
   input:active, select:active, textarea:active, button:active, iframe:active, a:active { animation:probeActive 1ms; }
 </style>
 </head>
 <body>
-<header><b>Northwind Outfitters</b><span>Order #NW-20491 &middot; 1 item &middot; Trail Jacket</span></header>
+<header><b>Northwind Outfitters</b><i id="pulse" aria-hidden="true"></i><span>Order #NW-20491 &middot; 1 item &middot; Trail Jacket</span></header>
 <main>
   <section>
     <h2>1. Sign in</h2>
@@ -138,6 +141,9 @@
   const EXPAND_PROPS = ['height', 'max-height', 'overflow', 'contain', 'content-visibility', 'transition'];
   const CAPTURE_IMPORTANT = /(visibility|max-height|content-visibility|overflow)[^;]*!important/;
   const isEl = (n) => !!n && n.nodeType === 1;
+
+  const scriptedWidget = (el) => isEl(el) && (el.tagName === 'SELECT' ||
+    /^(date|time|datetime-local|month|week|color|range|file)$/.test(el.type || ''));
 
   function describe(el) {
     if (!isEl(el)) return String(el && el.nodeName);
@@ -305,7 +311,13 @@
 
     win.addEventListener('change', (e) => {
       recordEvent(e, key);
-      if (!e.isTrusted) flag('P6-untrusted-change', 'P', describe(e.target));
+      if (!e.isTrusted && scriptedWidget(e.target)) flag('A13-untrusted-widget-event', 'A', 'change ' + describe(e.target));
+      else if (!e.isTrusted) flag('P6-untrusted-change', 'P', describe(e.target));
+    }, { capture: true });
+
+    // A driver's selectOption / fill on date-like inputs set the value and dispatch synthetic input + change.
+    win.addEventListener('input', (e) => {
+      if (!e.isTrusted) flag('A13-untrusted-widget-event', 'A', 'input ' + describe(e.target));
     }, { capture: true });
 
     ['focus', 'blur', 'focusin', 'focusout'].forEach((t) => win.addEventListener(t, (e) => {
@@ -355,6 +367,31 @@
   });
   const cardValue = (id) => (frameDoc && frameDoc.getElementById(id) ? frameDoc.getElementById(id).value : '');
 
+  // Screenshots taken with animations:'disabled' cancel infinite animations; this page never cancels its own.
+  document.getElementById('pulse').addEventListener('animationcancel', (e) => {
+    flag('A14-animation-cancelled', 'A', e.animationName + ' at ' + Math.round(e.elapsedTime * 1000) + 'ms');
+  });
+
+  // Request interception (route / Fetch.enable) turns the HTTP cache off: a repeat fetch goes to the network.
+  let cacheRound = 0;
+  async function cacheCheck() {
+    if (!/^https?:$/.test(location.protocol)) return;
+    const url = location.pathname + '?cachecheck=' + (++cacheRound) + '-' + Math.round(T0);
+    try {
+      await (await fetch(url)).text();
+      await (await fetch(url)).text();
+    } catch (err) { return; }
+    const abs = new URL(url, location.href).href;
+    const seen = performance.getEntriesByName(abs);
+    if (seen.length < 2) return;
+    const second = seen[1];
+    if (second.transferSize > 0 && second.deliveryType !== 'cache') {
+      flag('A15-http-cache-disabled', 'A', 'repeat fetch went to network, transferSize=' + second.transferSize);
+    }
+  }
+  setTimeout(cacheCheck, 1500);
+  setInterval(cacheCheck, 8000);
+
   // A paused page (Emulation.setScriptExecutionDisabled during checkout capture) leaves a hole in a visible tab's timer.
   let beat = performance.now();
   setInterval(() => {
@@ -381,6 +418,8 @@
     const sandSymbols = Object.getOwnPropertySymbols(window).map((s) => s.description || '')
       .filter((d) => d.startsWith('sand.'));
     if (sandSymbols.length > 0) flag('P13-sand-symbol-on-window', 'P', sandSymbols.join(','));
+    const pw = Object.getOwnPropertyNames(window).filter((k) => /^__pw|__binding__/.test(k));
+    if (pw.length > 0) flag('A12-driver-binding-global', 'A', pw.join(','));
   }, 250);
 
   // Environment corroboration only (never a gate).
