@@ -2,6 +2,15 @@
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('message', async (e) => {
+    if (e.data === 'hdr') {
+        let h;
+        try {
+            h = (await (await fetch('https://httpbin.org/headers', { cache: 'no-store', credentials: 'omit' }))
+                .json()).headers;
+        } catch (x) { h = 'x:' + x.name; }
+        e.ports[0].postMessage(h);
+        return;
+    }
     const n = self.navigator, ua = n.userAgentData;
     let gl = '-';
     try {

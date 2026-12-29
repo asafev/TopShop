@@ -117,6 +117,155 @@ async function edgeNoise() {
     };
 }
 
+// The box's device-screen override goes to page targets only; an out-of-process frame may show the real display.
+const SCREEN_JS = 'var s=screen,w=s.width,h=s.height;parent.postMessage({fscr:K,s:[w,h,s.availWidth,s.availHeight,' +
+    's.availLeft,s.availTop,s.colorDepth,devicePixelRatio],mq:[matchMedia("(device-width: "+w+"px)").matches,' +
+    'matchMedia("(device-height: "+h+"px)").matches],ow:[outerWidth,outerHeight,screenX,screenY]},"*")';
+
+function screenRow(win) {
+    const s = win.screen, w = s.width, h = s.height;
+    return {
+        s: [w, h, s.availWidth, s.availHeight, s.availLeft, s.availTop, s.colorDepth, win.devicePixelRatio],
+        mq: [win.matchMedia(`(device-width: ${w}px)`).matches, win.matchMedia(`(device-height: ${h}px)`).matches],
+        ow: [win.outerWidth, win.outerHeight, win.screenX, win.screenY],
+    };
+}
+
+function frameKinds() {
+    const doc = (k) => `<!doctype html><script>var K=${JSON.stringify(k)};${SCREEN_JS}<\/script>`;
+    return [
+        { k: 'sbx', attrs: { sandbox: 'allow-scripts', srcdoc: doc('sbx') } },
+        { k: 'data', attrs: { src: 'data:text/html,' + encodeURIComponent(doc('data')) } },
+        { k: 'blob', attrs: { src: URL.createObjectURL(new Blob([doc('blob')], { type: 'text/html' })) } },
+        { k: 'sdoc', attrs: { srcdoc: doc('sdoc') } },
+    ];
+}
+
+async function frameScreen() {
+    const top = screenRow(window);
+    const kinds = frameKinds();
+    const got = {};
+    const done = new Promise((resolve) => {
+        const on = (e) => {
+            if (!e.data || typeof e.data.fscr !== 'string') return;
+            got[e.data.fscr] = { s: e.data.s, mq: e.data.mq, ow: e.data.ow };
+            if (Object.keys(got).length === kinds.length) resolve();
+        };
+        window.addEventListener('message', on);
+        setTimeout(resolve, 4000);
+    });
+    const made = kinds.map(({ attrs }) => {
+        const f = document.createElement('iframe');
+        f.style.cssText = 'position:absolute;left:-60px;top:0;width:40px;height:40px;border:0';
+        for (const [a, v] of Object.entries(attrs)) f.setAttribute(a, v);
+        document.body.appendChild(f);
+        return f;
+    });
+    await done;
+    made.forEach(f => f.remove());
+    const split = [];
+    for (const { k } of kinds) {
+        const r = got[k];
+        if (!r) { got[k] = 'none'; continue; }
+        if (r.s[0] !== top.s[0] || r.s[1] !== top.s[1]) split.push(k + ':' + r.s[0] + 'x' + r.s[1]);
+        else if (String(r.s) !== String(top.s)) split.push(k + ':avail ' + r.s.slice(2, 6).join(','));
+    }
+    return { top, ...got, split: split.length ? split : 'same' };
+}
+
+const HDR_URL = 'https://httpbin.org/headers';
+const HDR_JS = `fetch("${HDR_URL}",{cache:"no-store",credentials:"omit"}).then(r=>r.json()).then(j=>j.headers)` +
+    '.catch(e=>"x:"+e.name)';
+
+function hdrPick(h) {
+    if (typeof h !== 'object' || !h) return h;
+    return [h['User-Agent'], h['Sec-Ch-Ua-Platform'] || '-', h['Sec-Ch-Ua'] || '-', h['Accept-Language'] || '-'];
+}
+
+function hdrDedicated() {
+    const src = `${HDR_JS}.then(h=>postMessage(h))`;
+    return new Promise((resolve) => {
+        const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+        w.onmessage = (e) => { w.terminate(); resolve(e.data); };
+        w.onerror = () => resolve('error');
+    });
+}
+
+function hdrShared() {
+    if (!window.SharedWorker) return '-';
+    const src = `onconnect=(c)=>${HDR_JS}.then(h=>c.ports[0].postMessage(h))`;
+    return new Promise((resolve) => {
+        const w = new SharedWorker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+        w.port.onmessage = (e) => resolve(e.data);
+        w.onerror = () => resolve('error');
+    });
+}
+
+async function hdrService() {
+    if (!navigator.serviceWorker) return '-';
+    const scope = new URL('./sw-scope/', import.meta.url).href;
+    const reg = await navigator.serviceWorker.register(new URL('./sw-probe.js' + VERSION, import.meta.url), { scope });
+    try {
+        const sw = reg.installing || reg.waiting || reg.active;
+        if (sw.state !== 'activated') {
+            await new Promise(r => sw.addEventListener('statechange', () => sw.state === 'activated' && r()));
+        }
+        const ch = new MessageChannel();
+        const got = new Promise(r => { ch.port1.onmessage = (e) => r(e.data); });
+        sw.postMessage('hdr', [ch.port2]);
+        return await got;
+    } finally { reg.unregister(); }
+}
+
+const wait = (p, ms) => Promise.race([Promise.resolve(p), new Promise(r => setTimeout(() => r('t'), ms))]);
+const VERSION = new URL(import.meta.url).search;
+
+async function realmHeaders() {
+    const page = hdrPick(await wait(new Function('return ' + HDR_JS)(), 3500));
+    const out = { page };
+    const diffs = [];
+    const names = ['ua', 'chPlat', 'chUa', 'al'];
+    for (const [k, f] of [['dw', hdrDedicated], ['shw', hdrShared], ['svc', hdrService]]) {
+        let v;
+        try { v = hdrPick(await wait(f(), 5000)); } catch (e) { v = 'x:' + e.name; }
+        if (!Array.isArray(v) || !Array.isArray(page)) { out[k] = v; continue; }
+        // Chrome's own workers send no Sec-CH-UA hints, so only a differing value counts.
+        const d = names.map((l, i) => (v[i] !== page[i] && v[i] !== '-' ? l + '=' + v[i] : null)).filter(Boolean);
+        out[k] = d.length ? d : 'same';
+        diffs.push(...d.map(x => k + ':' + x.split('=')[0]));
+    }
+    out.diffs = diffs.length ? diffs : 'same';
+    return out;
+}
+
+// box-audio.sh: a quarter of boxes run 44.1 kHz (machine id), the rest 48 kHz; one null sink, one null source.
+async function sound() {
+    const out = {};
+    try {
+        const ac = new AudioContext();
+        out.ctx = [ac.sampleRate, ac.baseLatency, ac.outputLatency, ac.destination.maxChannelCount,
+            ac.destination.channelCount, ac.state, typeof ac.sinkId === 'string' ? ac.sinkId || 'default' : '-'];
+        ac.close();
+    } catch (e) { out.ctx = 'x:' + e.name; }
+    try {
+        const d = await navigator.mediaDevices.enumerateDevices();
+        const n = { audioinput: 0, audiooutput: 0, videoinput: 0 };
+        d.forEach(x => { n[x.kind] = (n[x.kind] || 0) + 1; });
+        out.dev = [n.audioinput, n.audiooutput, n.videoinput, d.some(x => x.deviceId) ? 'ids' : 'noids',
+            d.some(x => x.label) ? 'labels' : 'nolabels', d.map(x => x.groupId ? 'g' : '-').join('')];
+    } catch (e) { out.dev = 'x:' + e.name; }
+    try {
+        const p = await navigator.permissions.query({ name: 'microphone' });
+        out.mic = p.state;
+    } catch (e) { out.mic = 'x:' + e.name; }
+    out.sc = Object.keys(navigator.mediaDevices.getSupportedConstraints()).length;
+    out.voices = window.speechSynthesis ? speechSynthesis.getVoices().length : '-';
+    return out;
+}
+
 export const BOX_MARKERS = [
     { key: 'edge', ms: 4000, run: edgeNoise },
+    { key: 'fscr', ms: 5000, run: frameScreen },
+    { key: 'rhdr', ms: 20000, run: realmHeaders },
+    { key: 'snd', ms: 3000, run: sound },
 ];
