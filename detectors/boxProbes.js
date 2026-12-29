@@ -120,7 +120,10 @@ async function edgeNoise() {
 // The box's device-screen override goes to page targets only; an out-of-process frame may show the real display.
 const SCREEN_JS = 'var s=screen,w=s.width,h=s.height;parent.postMessage({fscr:K,s:[w,h,s.availWidth,s.availHeight,' +
     's.availLeft,s.availTop,s.colorDepth,devicePixelRatio],mq:[matchMedia("(device-width: "+w+"px)").matches,' +
-    'matchMedia("(device-height: "+h+"px)").matches],ow:[outerWidth,outerHeight,screenX,screenY]},"*")';
+    'matchMedia("(device-height: "+h+"px)").matches],ow:[outerWidth,outerHeight,screenX,screenY],' +
+    'nav:[navigator.platform,navigator.userAgent,navigator.userAgentData&&navigator.userAgentData.platform,' +
+    'navigator.hardwareConcurrency,navigator.deviceMemory,navigator.languages.join("|"),' +
+    'Intl.DateTimeFormat().resolvedOptions().timeZone]},"*")';
 
 function screenRow(win) {
     const s = win.screen, w = s.width, h = s.height;
@@ -130,6 +133,14 @@ function screenRow(win) {
         ow: [win.outerWidth, win.outerHeight, win.screenX, win.screenY],
     };
 }
+
+// Control for S07: a page-only CDP UA override still reached these frames in Chromium 148 (workers kept real values).
+function navRow() {
+    const n = navigator;
+    return [n.platform, n.userAgent, n.userAgentData && n.userAgentData.platform, n.hardwareConcurrency,
+        n.deviceMemory, n.languages.join('|'), Intl.DateTimeFormat().resolvedOptions().timeZone];
+}
+const NAV_KEYS = ['plat', 'ua', 'uap', 'hc', 'dm', 'langs', 'tz'];
 
 function frameKinds() {
     const doc = (k) => `<!doctype html><script>var K=${JSON.stringify(k)};${SCREEN_JS}<\/script>`;
@@ -143,12 +154,13 @@ function frameKinds() {
 
 async function frameScreen() {
     const top = screenRow(window);
+    const topNav = navRow();
     const kinds = frameKinds();
     const got = {};
     const done = new Promise((resolve) => {
         const on = (e) => {
             if (!e.data || typeof e.data.fscr !== 'string') return;
-            got[e.data.fscr] = { s: e.data.s, mq: e.data.mq, ow: e.data.ow };
+            got[e.data.fscr] = { s: e.data.s, mq: e.data.mq, ow: e.data.ow, nav: e.data.nav };
             if (Object.keys(got).length === kinds.length) resolve();
         };
         window.addEventListener('message', on);
@@ -163,14 +175,19 @@ async function frameScreen() {
     });
     await done;
     made.forEach(f => f.remove());
-    const split = [];
+    const split = [], navSplit = [];
     for (const { k } of kinds) {
         const r = got[k];
         if (!r) { got[k] = 'none'; continue; }
+        // userAgentData and deviceMemory are secure-context only: a data: frame reads them as undefined.
+        (r.nav || []).forEach((v, i) => {
+            if (v !== topNav[i] && v !== undefined && v !== null) navSplit.push(k + ':' + NAV_KEYS[i] + '=' + v);
+        });
+        delete r.nav;
         if (r.s[0] !== top.s[0] || r.s[1] !== top.s[1]) split.push(k + ':' + r.s[0] + 'x' + r.s[1]);
         else if (String(r.s) !== String(top.s)) split.push(k + ':avail ' + r.s.slice(2, 6).join(','));
     }
-    return { top, ...got, split: split.length ? split : 'same' };
+    return { top, topNav, ...got, split: split.length ? split : 'same', navSplit: navSplit.length ? navSplit : 'same' };
 }
 
 const HDR_URL = 'https://httpbin.org/headers';
