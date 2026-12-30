@@ -280,9 +280,35 @@ async function sound() {
     return out;
 }
 
+// A sandboxed frame is out of process; a page-only screen override reaches it late (Chrome 159 mirror, 12-31):
+// it loads with the real display, then a screen 'change' fires as the emulated screen arrives. Stock: no change.
+function frameScreenTimeline() {
+    const src = '<!doctype html><script>var s=screen,n=0,a=[s.width,s.height,s.availWidth,s.availHeight];' +
+        'try{s.addEventListener("change",function(){n++})}catch(e){}' +
+        'setTimeout(function(){parent.postMessage({fst:1,a:a,z:[s.width,s.height,s.availWidth,s.availHeight],n:n},"*")},' +
+        '2500)<\/script>';
+    return new Promise((res) => {
+        const f = document.createElement('iframe');
+        f.setAttribute('sandbox', 'allow-scripts');
+        f.style.cssText = 'position:absolute;left:-60px;top:0;width:40px;height:40px;border:0';
+        const on = (e) => {
+            if (e.source !== f.contentWindow || !e.data || e.data.fst !== 1) return;
+            window.removeEventListener('message', on);
+            f.remove();
+            const d = e.data, top = [screen.width, screen.height, screen.availWidth, screen.availHeight];
+            res({ first: d.a.join('x'), last: d.z.join('x'), top: top.join('x'), change: d.n,
+                verdict: d.n || d.a.join() !== d.z.join() || d.a.join() !== top.join() ? 'late-screen' : 'same' });
+        };
+        window.addEventListener('message', on);
+        f.srcdoc = src;
+        document.body.appendChild(f);
+    });
+}
+
 export const BOX_MARKERS = [
     { key: 'edge', ms: 4000, run: edgeNoise },
     { key: 'fscr', ms: 5000, run: frameScreen },
     { key: 'rhdr', ms: 20000, run: realmHeaders },
     { key: 'snd', ms: 3000, run: sound },
+    { key: 'fscrt', ms: 3500, run: frameScreenTimeline },
 ];
