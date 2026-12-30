@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Persona check</title>
+<link rel="icon" href="favicon.ico">
+<style>
+  body { font: 14px sans-serif; margin: 16px; max-width: 900px; }
+  pre { white-space: pre-wrap; word-break: break-all; border: 1px solid #999; padding: 8px; }
+  #state { font-weight: 600; }
+</style>
+<script type="module">
+  // The scan watch goes in first, before anything else on the page can scan.
+  import { installScanWatch } from './detectors/personaCheck.js';
+  installScanWatch();
+</script>
+</head>
+<body>
+<h3>Persona check</h3>
+<p>This page measures the browser it runs in. Wait until the status line reads <b>done</b>, then report the line
+  that starts with <b>PC:</b> exactly as written.</p>
+<p id="state">running…</p>
+<pre id="o"></pre>
+<script type="module">
+  import { installScanWatch, watchHighlights, atmPixelHash, summarize, encode } from './detectors/personaCheck.js';
+  import { collectEngineRecord, evaluateBrowserUse } from './detectors/browserUseEngine.js';
+
+  const scan = installScanWatch();
+  let record = null, verdict = null, px = null, hl = null, done = false;
+  const out = document.getElementById('o'), state = document.getElementById('state');
+
+  function publish() {
+    if (!verdict) return;
+    const s = summarize(record, verdict, {
+      px, done, hl: [...hl].sort(), scan: { hit: scan.hit, at: scan.at, n: scan.scans } });
+    const code = encode(s);
+    window.__personaCheck = s;
+    history.replaceState(null, '', location.pathname + location.search + '#pc=' + code);
+    out.textContent = 'PC: ' + code + '\n\n' + JSON.stringify(s, null, 1);
+    state.textContent = done ? 'done' : 'running…';
+  }
+
+  hl = watchHighlights(publish);
+  scan.onChange = publish;
+  px = atmPixelHash();
+  record = await collectEngineRecord();
+  verdict = evaluateBrowserUse(record);
+  done = true;
+  publish();
+</script>
+</body>
+</html>
