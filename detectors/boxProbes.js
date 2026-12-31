@@ -297,7 +297,7 @@ function frameScreenTimeline() {
             f.remove();
             const d = e.data, top = [screen.width, screen.height, screen.availWidth, screen.availHeight];
             res({ first: d.a.join('x'), last: d.z.join('x'), top: top.join('x'), change: d.n,
-                verdict: d.n || d.a.join() !== d.z.join() || d.a.join() !== top.join() ? 'late-screen' : 'same' });
+                shape: d.n || d.a.join() !== d.z.join() || d.a.join() !== top.join() ? 'late-screen' : 'same' });
         };
         window.addEventListener('message', on);
         f.srcdoc = src;
